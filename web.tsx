@@ -396,28 +396,19 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		wasModalOpenRef.current = modalOpen;
 	}, [modalOpen]);
 
-	// Tab hidden invalidates every open operation, including a pending permission request.
+	// Tab hidden invalidates every open operation and every open modal state, including errors.
 	useEffect(() => {
 		const onVisibility = () => {
 			if (document.visibilityState === "hidden") {
 				hiddenRef.current = true;
-				if (
-					phase === "requesting" ||
-					phase === "preview" ||
-					phase === "recording" ||
-					phase === "finishing" ||
-					phase === "photoReview" ||
-					phase === "review"
-				) {
-					closeModal(t("tabHidden"), "alert");
-				}
+				if (modalOpen) closeModal(t("tabHidden"), "alert");
 			} else {
 				hiddenRef.current = false;
 			}
 		};
 		document.addEventListener("visibilitychange", onVisibility);
 		return () => document.removeEventListener("visibilitychange", onVisibility);
-	}, [phase, t, closeModal]);
+	}, [modalOpen, t, closeModal]);
 
 	// Focus the committed view, not a button from the view that is about to unmount.
 	useEffect(() => {
@@ -486,7 +477,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	// A camera unplugged while the modal is open: a track ending we did not cause, or the device vanishing.
 	useEffect(() => {
-		if (phase !== "preview" && phase !== "recording") return;
+		if (phase !== "preview" && phase !== "recording" && phase !== "photoReview") return;
 		const onEnded = () => {
 			if (streamRef.current !== undefined && stoppedRef.current.has(streamRef.current)) return;
 			tokenRef.current += 1;
@@ -504,6 +495,12 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			if (clipUrlRef.current !== undefined) {
 				URL.revokeObjectURL(clipUrlRef.current);
 				clipUrlRef.current = undefined;
+			}
+			if (phase === "photoReview") {
+				if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+				photoUrlRef.current = undefined;
+				setPhoto(undefined);
+				setPhotoUrl(undefined);
 			}
 			setClip(undefined);
 			setPlaying(false);
@@ -576,6 +573,28 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			fail(window.isSecureContext ? "unsupported" : "insecure");
 			return;
 		}
+		// Retry must never leave an older camera/audio stream alive alongside the new request.
+		stopTracks();
+		if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
+		const oldRecorder = recorderRef.current;
+		if (oldRecorder !== undefined) {
+			oldRecorder.onstop = null;
+			oldRecorder.ondataavailable = null;
+			oldRecorder.onerror = null;
+			if (oldRecorder.state !== "inactive") oldRecorder.stop();
+		}
+		recorderRef.current = undefined;
+		reviewRef.current?.pause();
+		if (clipUrlRef.current !== undefined) {
+			URL.revokeObjectURL(clipUrlRef.current);
+			clipUrlRef.current = undefined;
+		}
+		if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+		photoUrlRef.current = undefined;
+		setClip(undefined);
+		setPhoto(undefined);
+		setPhotoUrl(undefined);
+		setPlaying(false);
 		// A new capture revokes any earlier download and opens the shared modal immediately.
 		writeStatus(key, { download: undefined, downloadUrl: undefined, downloadable: false, modalOpen: true });
 		cancelRef.current = false;
@@ -873,6 +892,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			if (track !== audioTrack) track.stop();
 		}
 		assignStream(merged);
+		void listDevices();
 		return true;
 	}
 
@@ -945,6 +965,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const retry = () => {
 		const previous = errorReturnPhase.current;
+		writeStatus(key, { status: undefined, download: undefined, downloadUrl: undefined, downloadable: false });
 		setError(undefined);
 		if ((previous === "photoReview" && photo !== undefined) || (previous === "review" && clip !== undefined)) {
 			setPhase(previous);
@@ -963,8 +984,11 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const selectedCamLabel = cameras.find((device) => device.deviceId === selectedCam)?.label || t("browserDefault");
 	const selectedMicLabel = mics.find((device) => device.deviceId === selectedMic)?.label || t("browserDefault");
-	const hasAudio = audioReady || (streamRef.current?.getAudioTracks().length ?? 0) > 0;
-	const privacyNotice = hasAudio ? t("videoPreviewNotice") : t("previewNotice");
+	const streamLive = streamRef.current?.getTracks().some((track) => track.readyState === "live") ?? false;
+	const hasAudio =
+		streamLive &&
+		(audioReady || (streamRef.current?.getAudioTracks().some((track) => track.readyState === "live") ?? false));
+	const privacyNotice = streamLive ? (hasAudio ? t("videoPreviewNotice") : t("previewNotice")) : undefined;
 
 	const deviceSelect = (
 		kind: "camera" | "microphone",
@@ -972,7 +996,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		selected: string | undefined,
 		onPick: (id: string) => void,
 	) =>
-		devices.length > 1 ? (
+		devices.length > 1 && devices.some((device) => device.label) ? (
 			<div>
 				<label htmlFor={`${key}-${kind}`}>
 					{t(kind === "camera" ? "cameraLabel" : "micLabel")}
@@ -1031,14 +1055,17 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 						</Button>
 					</div>
 				) : phase === "error" ? (
-					<div style={{ display: "flex", gap: "0.5rem" }}>
-						<Button hierarchy="primary" onClick={retry} ref={retryRef}>
-							{t("retry")}
-						</Button>
-						<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
-							{t("close")}
-						</Button>
-					</div>
+					<>
+						{privacyNotice !== undefined && <Text>{privacyNotice}</Text>}
+						<div style={{ display: "flex", gap: "0.5rem" }}>
+							<Button hierarchy="primary" onClick={retry} ref={retryRef}>
+								{t("retry")}
+							</Button>
+							<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
+								{t("close")}
+							</Button>
+						</div>
+					</>
 				) : phase === "photoReview" && photo !== undefined && photoUrl !== undefined ? (
 					<>
 						<video
@@ -1190,13 +1217,20 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							>
 								{t("takePhoto")}
 							</Button>
-							<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
+							<Button
+								hierarchy="tertiary"
+								onClick={() =>
+									closeModal(
+										phase === "recording" || phase === "finishing" ? t("videoDiscarded") : t("cameraClosed"),
+									)
+								}
+							>
 								{t("close")}
 							</Button>
 						</div>
 					</>
 				)}
-				<StatusLine {...props} insideModal />
+				<StatusLine {...props} insideModal quiet={phase === "requesting"} />
 			</div>
 		</div>
 	);
@@ -1218,19 +1252,20 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 }
 
 /** The single status/live region. Rendered in the below slot, or inside the modal while it is open. */
-function StatusLine(props: ComposerButtonProps & { readonly insideModal?: boolean }) {
+function StatusLine(props: ComposerButtonProps & { readonly insideModal?: boolean; readonly quiet?: boolean }) {
 	const hidden = useMobileAppHidden();
 	return hidden ? null : <StatusLineEnabled {...props} />;
 }
 
-function StatusLineEnabled(props: ComposerButtonProps & { readonly insideModal?: boolean }) {
+function StatusLineEnabled(props: ComposerButtonProps & { readonly insideModal?: boolean; readonly quiet?: boolean }) {
 	const { t } = useMessages(messages);
 	const key = keyOf(props.where);
 	const { status, download, downloadUrl, downloadable, modalOpen } = useStatus(key);
 	const insideModal = props.insideModal ?? false;
+	const quiet = props.quiet ?? false;
 	if (insideModal !== modalOpen) return null;
 	const statusStyle: CSSProperties =
-		status === undefined
+		status === undefined || quiet
 			? {
 					position: "absolute",
 					width: 1,

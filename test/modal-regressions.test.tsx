@@ -211,3 +211,74 @@ it("cancels a delayed video retake without reopening or leaking tracks", async (
 	);
 	assert.equal(page.screen.queryByRole("dialog"), null);
 });
+
+it("shows a live-stream error notice and Retry ends the old stream", async () => {
+	const page = await openModal();
+	await openLiveModal(page);
+	const preview = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
+	Object.defineProperty(preview, "videoWidth", { configurable: true, get: () => 0 });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	const retry = await page.screen.findByRole("button", { name: "Try again" });
+	assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Camera is on while this window/);
+	const oldStream = streams[0]!;
+	await page.user.click(retry);
+	await page.screen.findByRole("button", { name: "Take photo" });
+	await waitFor(() =>
+		assert.equal(
+			oldStream.getTracks().every((track) => track.readyState === "ended"),
+			true,
+		),
+	);
+	assert.equal(streams.filter((stream) => stream.getTracks().some((track) => track.readyState === "live")).length, 1);
+});
+
+it("closes a live-stream photo attachment error on tab hide", async () => {
+	const page = await openModal({ attach: false });
+	await openLiveModal(page);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Attach photo" }));
+	await page.screen.findByRole("button", { name: "Try again" });
+	assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Camera is on while this window/);
+	const stream = streams[0]!;
+	Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+	document.dispatchEvent(new Event("visibilitychange"));
+	await waitFor(() => assert.equal(page.screen.queryByRole("dialog"), null));
+	assert.equal(
+		stream.getTracks().every((track) => track.readyState === "ended"),
+		true,
+	);
+	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /tab was hidden/);
+	Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+});
+
+it("omits the privacy notice for a stopped-stream recorder error", async () => {
+	const page = await openModal();
+	class BrokenRecorder {
+		static isTypeSupported() {
+			return true;
+		}
+		constructor() {
+			throw new Error("recorder unavailable");
+		}
+	}
+	Object.defineProperty(globalThis, "MediaRecorder", { configurable: true, value: BrokenRecorder });
+	await openLiveModal(page);
+	await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
+	await page.screen.findByRole("button", { name: "Try again" });
+	assert.doesNotMatch(document.querySelector('[role="dialog"]')?.textContent ?? "", /Camera is on while/);
+});
+
+it("handles camera disconnect during photo review", async () => {
+	const page = await openModal();
+	await openLiveModal(page);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.screen.findByRole("button", { name: "Attach photo" });
+	const stream = streams[0]!;
+	stream.getVideoTracks()[0]!.dispatchEvent(new Event("ended"));
+	await page.screen.findByRole("button", { name: "Try again" });
+	assert.equal(
+		stream.getTracks().every((track) => track.readyState === "ended"),
+		true,
+	);
+	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /camera was disconnected/);
+});

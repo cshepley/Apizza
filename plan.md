@@ -58,10 +58,10 @@ Automated checks on the shared-modal implementation:
 
 - `npm run check` — passed.
 - `npm test` — 7/7 passed.
-- `npm run test:page` — 35/35 passed: 11 photo-modal, 15 video-modal, and 9 shared-modal regression tests.
-- Regression coverage includes pending permission cancellation (Escape, Close, tab hidden), late-stream cleanup, camera-icon controls, photo announcements/focus, microphone privacy, distinct video Retake/Discard, no early microphone request, audio-track reuse, error focus, Download/Dismiss keyboard access, and delayed retake cancellation.
+- `npm run test:page` — 39/39 passed: 11 photo-modal, 15 video-modal, and 13 shared-modal regression tests.
+- Regression coverage includes pending permission cancellation (Escape, Close, tab hidden), late-stream cleanup, camera-icon controls, photo announcements/focus, microphone privacy, distinct video Retake/Discard, no early microphone request, audio-track reuse, error focus, Download/Dismiss keyboard access, delayed retake cancellation, Retry stream cleanup, hidden-tab error cleanup, error privacy notices, and photo-review disconnect handling.
 - Real Acer A640 shared-modal snapshot and video+audio runs passed; tracks stopped.
-- Real 30-second auto-stop fired at 30.077 seconds; Discard returned to live preview.
+- Real 30-second auto-stop fired at approximately 30.0 seconds; Discard returned to live preview.
 - Attached WebM opened in Pi Files at 1280×720 and played with decoded audio.
 - Secret scan found no high-confidence secrets.
 
