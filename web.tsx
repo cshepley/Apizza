@@ -1,9 +1,10 @@
 // The Camera control for the composer: a photo, on a deliberate click only. The control opens an anchored preview
-// card (role="dialog", not modal, so the status output stays exposed), captures a JPEG, stops every track, and
-// attaches the file through the composer's standard attachment path. Nothing is sent or submitted. Iteration 1 is
-// photo only; video and a device selector come later.
+// card (role="dialog", not modal), captures a JPEG, stops every track, and attaches the file through the composer's
+// standard attachment path. Nothing is sent or submitted. Iteration 1 is photo only; video comes later.
+// Status lives in the composer's below slot, scoped per composer, as exactly one live region.
 
 import { CameraIcon } from "@earendil-works/elanor-icons-react/camera";
+import { ErrorIcon } from "@earendil-works/elanor-icons-react/error";
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
@@ -29,7 +30,8 @@ type ErrorKey =
 	| "attachUnavailable"
 	| "photoTooLarge"
 	| "unsupported"
-	| "tabHidden";
+	| "tabHidden"
+	| "cameraDisconnected";
 
 const MAX_BYTES = 25_000_000;
 const MAX_EDGE = 1920;
@@ -58,41 +60,67 @@ function fileNameOf(now: Date): string {
 	return `photo-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.jpg`;
 }
 
+// --- Per-composer status store: one live region, scoped by the composer's `where` (workspace/session/conversation).
+
 type StatusState = {
 	readonly status: Status | undefined;
 	readonly download: File | undefined;
 	readonly downloadUrl: string | undefined;
+	readonly downloadable: boolean;
 };
 
-let statusState: StatusState = { status: undefined, download: undefined, downloadUrl: undefined };
-const statusListeners = new Set<() => void>();
+const EMPTY: StatusState = { status: undefined, download: undefined, downloadUrl: undefined, downloadable: false };
+const stores = new Map<string, StatusState>();
+const listeners = new Map<string, Set<() => void>>();
 
-function setStatusState(next: Partial<StatusState>) {
-	statusState = { ...statusState, ...next };
-	for (const listener of statusListeners) listener();
+function keyOf(where: ComposerButtonProps["where"]): string {
+	return `${where.workspace}/${where.session ?? ""}/${where.conversation ?? ""}`;
 }
 
-function useStatusState(): StatusState {
+function readStatus(key: string): StatusState {
+	return stores.get(key) ?? EMPTY;
+}
+
+function writeStatus(key: string, next: Partial<StatusState>) {
+	const merged = { ...readStatus(key), ...next };
+	if (merged.download === undefined && merged.downloadUrl !== undefined) {
+		// A cleared download always revokes its URL first, so no URL leaks.
+		URL.revokeObjectURL(merged.downloadUrl);
+	}
+	stores.set(key, merged);
+	for (const listener of listeners.get(key) ?? []) listener();
+}
+
+function useStatus(key: string): StatusState {
 	return useSyncExternalStore(
 		(onChange) => {
-			statusListeners.add(onChange);
-			return () => statusListeners.delete(onChange);
+			const set = listeners.get(key) ?? new Set();
+			set.add(onChange);
+			listeners.set(key, set);
+			return () => set.delete(onChange);
 		},
-		() => statusState,
-		() => statusState,
+		() => readStatus(key),
+		() => EMPTY,
 	);
 }
 
-function CameraControl(_props: ComposerButtonProps) {
+function CameraControl(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
+	const key = keyOf(props.where);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const cardRef = useRef<HTMLDivElement>(null);
 	const takeRef = useRef<HTMLButtonElement>(null);
+	const selectRef = useRef<HTMLSelectElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const streamRef = useRef<MediaStream | undefined>(undefined);
 	const cancelRef = useRef(false);
+	const hiddenRef = useRef(false);
+	const tokenRef = useRef(0);
 	const [phase, setPhase] = useState<Phase>("idle");
 	const [error, setError] = useState<ErrorKey | undefined>(undefined);
+	const [capturing, setCapturing] = useState(false);
+	const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+	const [selected, setSelected] = useState<string | undefined>(undefined);
 	const successTimer = useRef<number | undefined>(undefined);
 
 	const stopTracks = useCallback(() => {
@@ -101,37 +129,78 @@ function CameraControl(_props: ComposerButtonProps) {
 		if (videoRef.current !== null && videoRef.current !== undefined) videoRef.current.srcObject = null;
 	}, []);
 
-	const showStatus = useCallback((kind: "status" | "alert", text: string) => {
-		setStatusState({ status: { kind, text } });
-		if (successTimer.current !== undefined) window.clearTimeout(successTimer.current);
-		if (kind === "status") {
-			successTimer.current = window.setTimeout(() => setStatusState({ status: undefined }), 6000);
-		}
-	}, []);
+	const showStatus = useCallback(
+		(kind: "status" | "alert", text: string, ttl = 6000) => {
+			writeStatus(key, { status: { kind, text } });
+			if (successTimer.current !== undefined) window.clearTimeout(successTimer.current);
+			if (kind === "status") {
+				successTimer.current = window.setTimeout(() => writeStatus(key, { status: undefined }), ttl);
+			}
+		},
+		[key],
+	);
 
-	const closeCard = (announce: string, kind: Status["kind"] = "status") => {
-		stopTracks();
-		setPhase("idle");
-		setError(undefined);
-		showStatus(kind, announce);
-		buttonRef.current?.focus();
-	};
+	const fail = useCallback(
+		(statusKey: ErrorKey, download?: File) => {
+			setCapturing(false);
+			setPhase("error");
+			setError(statusKey);
+			if (download !== undefined) {
+				writeStatus(key, {
+					download,
+					downloadUrl: URL.createObjectURL(download),
+					downloadable: statusKey === "attachUnavailable" || statusKey === "photoTooLarge",
+				});
+			}
+			showStatus("alert", t(statusKey));
+			buttonRef.current?.focus();
+		},
+		[key, showStatus, t],
+	);
 
-	// Leaving the component releases the camera.
-	useEffect(() => () => stopTracks(), [stopTracks]);
-	// Tab hidden while the preview is open: close and discard, never attach.
+	const closeCard = useCallback(
+		(announce: string, kind: Status["kind"] = "status", ttl = 3000) => {
+			tokenRef.current += 1;
+			stopTracks();
+			setPhase("idle");
+			setError(undefined);
+			showStatus(kind, announce, ttl);
+			buttonRef.current?.focus();
+		},
+		[stopTracks, showStatus],
+	);
+
+	// Leaving the component releases the camera and clears this composer's status and download.
+	useEffect(
+		() => () => {
+			tokenRef.current += 1;
+			stopTracks();
+			writeStatus(key, { status: undefined, download: undefined, downloadUrl: undefined });
+		},
+		[key, stopTracks],
+	);
+
+	// Tab hidden: while requesting, mark hidden so a late stream is stopped; while previewing, close and discard.
 	useEffect(() => {
 		const onVisibility = () => {
-			if (document.visibilityState === "hidden" && phase === "preview") {
-				stopTracks();
-				setPhase("idle");
-				setError(undefined);
-				showStatus("alert", t("tabHidden"));
+			if (document.visibilityState === "hidden") {
+				hiddenRef.current = true;
+				if (phase === "preview") {
+					tokenRef.current += 1;
+					stopTracks();
+					setPhase("idle");
+					setError(undefined);
+					showStatus("alert", t("tabHidden"));
+					buttonRef.current?.focus();
+				}
+			} else {
+				hiddenRef.current = false;
 			}
 		};
 		document.addEventListener("visibilitychange", onVisibility);
 		return () => document.removeEventListener("visibilitychange", onVisibility);
 	}, [phase, t, stopTracks, showStatus]);
+
 	// Focus the primary action when the preview opens, and feed the stream to the video element that just mounted.
 	useEffect(() => {
 		if (phase !== "preview") return;
@@ -142,92 +211,148 @@ function CameraControl(_props: ComposerButtonProps) {
 		}
 		takeRef.current?.focus();
 	}, [phase]);
+
+	// Document-level key handling while the card is open (capture phase), so Esc/Tab cannot escape the card
+	// after a click on the non-focusable preview. Tab cycles the card's controls, Shift+Tab too.
+	useEffect(() => {
+		if (phase !== "preview") return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				closeCard(t("cameraClosed"));
+			} else if (event.key === "Tab") {
+				event.preventDefault();
+				event.stopPropagation();
+				const controls = Array.from(
+					cardRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), select:not([disabled])") ?? [],
+				);
+				if (controls.length === 0) return;
+				const index = controls.indexOf(document.activeElement as HTMLElement);
+				const next = event.shiftKey
+					? controls[(index - 1 + controls.length) % controls.length]
+					: controls[(index + 1) % controls.length];
+				next?.focus();
+			}
+		};
+		document.addEventListener("keydown", onKey, true);
+		return () => document.removeEventListener("keydown", onKey, true);
+	}, [phase, t, closeCard]);
+
 	// A press outside the card closes it, as Cancel does.
 	useEffect(() => {
 		if (phase !== "preview") return;
 		const onPointer = (event: PointerEvent) => {
 			const target = event.target as Node;
 			if (!cardRef.current?.contains(target) && !buttonRef.current?.contains(target)) {
-				stopTracks();
-				setPhase("idle");
-				setError(undefined);
-				showStatus("status", t("cameraClosed"));
-				buttonRef.current?.focus();
+				closeCard(t("cameraClosed"));
 			}
 		};
 		document.addEventListener("pointerdown", onPointer);
 		return () => document.removeEventListener("pointerdown", onPointer);
-	}, [phase, t, stopTracks, showStatus]);
+	}, [phase, t, closeCard]);
+
+	const listDevices = async () => {
+		try {
+			const all = await navigator.mediaDevices.enumerateDevices();
+			const inputs = all.filter((device) => device.kind === "videoinput");
+			setDevices(inputs);
+			if (inputs.length > 0 && selected === undefined) setSelected(inputs[0]!.deviceId);
+		} catch {
+			setDevices([]);
+		}
+	};
+
+	const requestStream = async (deviceId?: string, switching = false): Promise<MediaStream | undefined> => {
+		try {
+			return await navigator.mediaDevices.getUserMedia({
+				video: deviceId === undefined ? { facingMode: "user" } : { deviceId: { exact: deviceId } },
+				audio: false,
+			});
+		} catch (caught) {
+			if (cancelRef.current || hiddenRef.current) return undefined;
+			const name = caught instanceof DOMException || caught instanceof Error ? caught.name : "";
+			const key =
+				switching && (name === "NotFoundError" || name === "OverconstrainedError")
+					? "cameraDisconnected"
+					: errorKeyOf(caught);
+			fail(key);
+			return undefined;
+		}
+	};
 
 	const open = async () => {
+		if (phase === "preview" || phase === "requesting" || capturing) return;
 		if (!window.isSecureContext || navigator.mediaDevices?.getUserMedia === undefined) {
-			setPhase("error");
-			setError(window.isSecureContext ? "unsupported" : "insecure");
-			showStatus("alert", t(window.isSecureContext ? "unsupported" : "insecure"));
+			fail(window.isSecureContext ? "unsupported" : "insecure");
 			return;
 		}
+		// A new capture revokes any earlier download.
+		writeStatus(key, { download: undefined, downloadUrl: undefined });
 		cancelRef.current = false;
+		hiddenRef.current = false;
 		setPhase("requesting");
 		setError(undefined);
 		showStatus("status", t("waitingPermission"));
-		let stream: MediaStream;
-		try {
-			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-		} catch (caught) {
-			if (cancelRef.current) {
+		const stream = await requestStream(selected);
+		if (stream === undefined) {
+			if (cancelRef.current || hiddenRef.current) {
 				setPhase("idle");
-				return;
+				writeStatus(key, { status: undefined });
 			}
-			const key = errorKeyOf(caught);
-			setPhase("error");
-			setError(key);
-			showStatus("alert", t(key));
 			return;
 		}
-		if (cancelRef.current) {
+		if (cancelRef.current || hiddenRef.current) {
 			for (const track of stream.getTracks()) track.stop();
 			setPhase("idle");
+			writeStatus(key, { status: undefined });
 			return;
 		}
 		streamRef.current = stream;
 		setPhase("preview");
 		showStatus("status", t("previewReady"));
+		void listDevices();
+	};
+
+	const switchDevice = async (deviceId: string) => {
+		if (deviceId === selected) return;
+		stopTracks();
+		setSelected(deviceId);
+		const stream = await requestStream(deviceId, true);
+		if (stream === undefined) {
+			if (cancelRef.current || hiddenRef.current) setPhase("idle");
+			return; // A failure already announced; the card stays open on the previous stream state.
+		}
+		streamRef.current = stream;
+		setPhase("preview");
+		const label = devices.find((device) => device.deviceId === deviceId)?.label ?? t("browserDefault");
+		showStatus("status", t("deviceChanged", label));
 	};
 
 	const attach = (file: File) => {
-		const keepDownload = () => {
-			if (statusState.downloadUrl !== undefined) URL.revokeObjectURL(statusState.downloadUrl);
-			setStatusState({ download: file, downloadUrl: URL.createObjectURL(file) });
-		};
-		const fail = (key: ErrorKey) => {
-			keepDownload();
-			setPhase("error");
-			setError(key);
-			showStatus("alert", t(key));
-		};
-		if (file.size > MAX_BYTES) return fail("photoTooLarge");
+		if (file.size > MAX_BYTES) return fail("photoTooLarge", file);
 		const zone = buttonRef.current?.closest("[data-attach-drop]");
-		if (zone === null || zone === undefined) return fail("attachUnavailable");
+		if (zone === null || zone === undefined) return fail("attachUnavailable", file);
 		const data = new DataTransfer();
 		data.items.add(file);
 		const handled = zone.dispatchEvent(
 			new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }),
 		);
-		if (handled) return fail("attachUnavailable");
-		setStatusState({ download: undefined, downloadUrl: undefined });
+		// dispatchEvent returns false when the handler called preventDefault(), i.e. the drop was taken.
+		if (handled) return fail("attachUnavailable", file);
+		writeStatus(key, { download: undefined, downloadUrl: undefined });
+		setCapturing(false);
 		setPhase("idle");
 		showStatus("status", t("photoAdded"));
 		buttonRef.current?.focus();
 	};
 
 	const takePhoto = async () => {
+		if (phase !== "preview" || capturing) return;
 		const video = videoRef.current;
-		if (video === null || video === undefined || video.videoWidth === 0) {
-			setPhase("error");
-			setError("captureFailed");
-			showStatus("alert", t("captureFailed"));
-			return;
-		}
+		if (video === null || video === undefined || video.videoWidth === 0) return fail("captureFailed");
+		const token = ++tokenRef.current;
+		setCapturing(true);
 		const scale = Math.min(1, MAX_EDGE / Math.max(video.videoWidth, video.videoHeight));
 		const width = Math.max(1, Math.round(video.videoWidth * scale));
 		const height = Math.max(1, Math.round(video.videoHeight * scale));
@@ -236,10 +361,8 @@ function CameraControl(_props: ComposerButtonProps) {
 		canvas.height = height;
 		const ctx = canvas.getContext("2d");
 		if (ctx === null) {
-			setPhase("error");
-			setError("captureFailed");
-			showStatus("alert", t("captureFailed"));
-			return;
+			setCapturing(false);
+			return fail("captureFailed");
 		}
 		// Mirrored like the preview, so the saved photo matches what the person saw.
 		ctx.translate(width, 0);
@@ -248,12 +371,8 @@ function CameraControl(_props: ComposerButtonProps) {
 		stopTracks();
 		canvas.toBlob(
 			(blob) => {
-				if (blob === null) {
-					setPhase("error");
-					setError("captureFailed");
-					showStatus("alert", t("captureFailed"));
-					return;
-				}
+				if (token !== tokenRef.current) return; // Cancelled, hidden, or unmounted: never attach.
+				if (blob === null) return fail("captureFailed");
 				attach(new File([blob], fileNameOf(new Date()), { type: "image/jpeg" }));
 			},
 			"image/jpeg",
@@ -261,27 +380,12 @@ function CameraControl(_props: ComposerButtonProps) {
 		);
 	};
 
-	const onCardKey = (event: React.KeyboardEvent) => {
-		if (event.key === "Escape") {
-			event.preventDefault();
-			event.stopPropagation();
-			closeCard(t("cameraClosed"));
-		} else if (event.key === "Tab") {
-			const buttons = [takeRef.current, cardRef.current?.querySelector<HTMLButtonElement>("[data-cancel]")].filter(
-				(b): b is HTMLButtonElement => b !== null && b !== undefined,
-			);
-			if (buttons.length > 0) {
-				event.preventDefault();
-				const next = buttons[(buttons.indexOf(document.activeElement as HTMLButtonElement) + 1) % buttons.length];
-				next?.focus();
-			}
-		}
-	};
-
 	const onButton = () => {
+		if (phase === "preview" || capturing) return; // Never a second stream while the card is open.
 		if (phase === "requesting") {
 			cancelRef.current = true;
 			setPhase("idle");
+			writeStatus(key, { status: undefined });
 			return;
 		}
 		void open();
@@ -293,6 +397,7 @@ function CameraControl(_props: ComposerButtonProps) {
 			: phase === "error" && error !== undefined
 				? `${t(error)} ${t("retry")}`
 				: t("camera");
+	const selectedLabel = devices.find((device) => device.deviceId === selected)?.label || t("browserDefault");
 
 	return (
 		<span style={{ position: "relative", display: "inline-flex" }}>
@@ -301,7 +406,6 @@ function CameraControl(_props: ComposerButtonProps) {
 					aria-label={t("camera")}
 					aria-modal="false"
 					data-photo-card=""
-					onKeyDown={onCardKey}
 					ref={cardRef}
 					role="dialog"
 					style={{
@@ -333,8 +437,35 @@ function CameraControl(_props: ComposerButtonProps) {
 						tabIndex={-1}
 					/>
 					<Text>{t("previewNotice")}</Text>
+					{devices.length > 1 ? (
+						<div>
+							<label htmlFor={`${key}-camera`}>
+								{t("cameraLabel")}
+								<select
+									id={`${key}-camera`}
+									onChange={(event) => void switchDevice(event.target.value)}
+									ref={selectRef}
+									value={selected ?? ""}
+								>
+									{devices.map((device) => (
+										<option key={device.deviceId} value={device.deviceId}>
+											{device.label || t("browserDefault")}
+										</option>
+									))}
+								</select>
+							</label>
+						</div>
+					) : (
+						<Text>{`${t("cameraLabel")}: ${selectedLabel}`}</Text>
+					)}
 					<div style={{ display: "flex", gap: "0.5rem" }}>
-						<Button hierarchy="primary" onClick={() => void takePhoto()} ref={takeRef}>
+						<Button
+							aria-busy={capturing}
+							disabled={capturing}
+							hierarchy="primary"
+							onClick={() => void takePhoto()}
+							ref={takeRef}
+						>
 							{t("takePhoto")}
 						</Button>
 						<Button data-cancel="" hierarchy="tertiary" onClick={() => closeCard(t("cameraClosed"))}>
@@ -345,56 +476,61 @@ function CameraControl(_props: ComposerButtonProps) {
 			)}
 			<IconButton
 				aria-label={label}
-				aria-busy={phase === "requesting"}
+				aria-busy={phase === "requesting" || capturing}
 				hierarchy="tertiary"
 				onClick={onButton}
 				ref={buttonRef}
 			>
-				<CameraIcon />
+				{phase === "error" ? <ErrorIcon aria-hidden="true" /> : <CameraIcon />}
 			</IconButton>
 		</span>
 	);
 }
 
-/** The single status/live region, in the composer's below slot. It is the only live region in the page. */
-function StatusLine(_props: ComposerButtonProps) {
+/** The single status/live region, in the composer's below slot. Mounted and empty when idle; exactly one instance. */
+function StatusLine(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
-	const { status, download, downloadUrl } = useStatusState();
-	if (status === undefined) return null;
+	const key = keyOf(props.where);
+	const { status, download, downloadUrl } = useStatus(key);
+	const downloadable =
+		status !== undefined && (status.text === t("attachUnavailable") || status.text === t("photoTooLarge"));
 	return (
-		<output
-			aria-live={status.kind === "alert" ? "assertive" : "polite"}
-			role={status.kind === "alert" ? "alert" : "status"}
-			style={{
-				width: "max-content",
-				maxWidth: "min(24rem, 90vw)",
-				padding: "0.25rem 0.5rem",
-				borderRadius: "0.5rem",
-				background: "Canvas",
-				color: "CanvasText",
-				border: "1px solid GrayText",
-			}}
-		>
-			<Text>
-				{status.text}
-				{download !== undefined && downloadUrl !== undefined && (
-					<>
-						{" "}
-						<a href={downloadUrl} download={download.name}>
-							{t("download")}
-						</a>
-						<Button
-							hierarchy="tertiary"
-							onClick={() => {
-								URL.revokeObjectURL(downloadUrl);
-								setStatusState({ download: undefined, downloadUrl: undefined, status: undefined });
-							}}
-						>
-							{t("dismiss")}
-						</Button>
-					</>
-				)}
-			</Text>
-		</output>
+		<div data-apizza-status="">
+			<output
+				aria-live={status?.kind === "alert" ? "assertive" : "polite"}
+				role={status?.kind === "alert" ? "alert" : "status"}
+				style={{
+					width: "max-content",
+					maxWidth: "min(24rem, 90vw)",
+					padding: "0.25rem 0.5rem",
+					borderRadius: "0.5rem",
+					background: "Canvas",
+					color: "CanvasText",
+					border: "1px solid GrayText",
+				}}
+			>
+				{status?.text}
+			</output>
+			{status?.kind === "alert" && (
+				<Button
+					hierarchy="tertiary"
+					onClick={() =>
+						writeStatus(key, {
+							status: undefined,
+							download: undefined,
+							downloadUrl: undefined,
+							downloadable: false,
+						})
+					}
+				>
+					{t("dismiss")}
+				</Button>
+			)}
+			{downloadable && download !== undefined && downloadUrl !== undefined && (
+				<a href={downloadUrl} download={download.name}>
+					{t("download")}
+				</a>
+			)}
+		</div>
 	);
 }

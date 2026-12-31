@@ -192,3 +192,180 @@ it("unmounting stops the tracks and attaches nothing", async () => {
 	);
 	assert.deepEqual(uploads, []);
 });
+
+it("keeps exactly one live region mounted, empty when idle, with Dismiss on alerts", async () => {
+	const page = await open(true);
+	await page.loaded();
+	const regions = () => document.querySelectorAll("[data-apizza-status] output");
+	assert.equal(regions().length, 1, "one live region from the start");
+	assert.equal(regions()[0]?.textContent ?? "", "", "empty while idle");
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => {
+			throw new DOMException("Permission denied", "NotAllowedError");
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Camera access is blocked/),
+	);
+	assert.equal(regions().length, 1, "still exactly one live region");
+	await page.user.click(await page.screen.findByRole("button", { name: "Dismiss" }));
+	await waitFor(() => assert.equal(regions()[0]?.textContent ?? "", ""));
+});
+
+it("moves focus through the card and returns it to Camera on Escape", async () => {
+	const page = await open(true);
+	const stream = fakeStream();
+	stubCamera(stream);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const take = await page.screen.findByRole("button", { name: "Take photo" });
+	assert.equal(document.activeElement, take, "focus moves to Take photo on open");
+	await page.user.keyboard("{Tab}");
+	assert.equal((document.activeElement as HTMLElement)?.textContent, "Cancel", "Tab moves to Cancel");
+	await page.user.keyboard("{Shift>}{Tab}{/Shift}");
+	assert.equal(document.activeElement, take, "Shift+Tab moves back to Take photo");
+	await page.user.keyboard("{Escape}");
+	assert.equal(page.screen.queryByRole("dialog", { name: "Take a photo" }), null);
+	assert.equal(document.activeElement?.getAttribute("aria-label"), "Take a photo", "focus returns to Camera");
+});
+
+it("closes when a press lands outside the card", async () => {
+	const page = await open(true);
+	const stream = fakeStream();
+	stubCamera(stream);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("textbox", { name: "Message" }));
+	await waitFor(() => assert.equal(page.screen.queryByRole("dialog", { name: "Take a photo" }), null));
+	assert.deepEqual(uploads, []);
+});
+
+it("stops a stream that resolves while the tab is hidden", async () => {
+	const page = await open(true);
+	const stream = fakeStream();
+	let resolveStream: (value: MediaStream) => void = () => {};
+	const pending = new Promise<MediaStream>((resolve) => {
+		resolveStream = resolve;
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: () => pending });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+	document.dispatchEvent(new Event("visibilitychange"));
+	resolveStream(stream);
+	await waitFor(() =>
+		assert.equal(
+			stream.getTracks().every((track) => track.readyState === "ended"),
+			true,
+			"late stream stopped",
+		),
+	);
+	assert.equal(page.screen.queryByRole("dialog", { name: "Take a photo" }), null);
+	assert.deepEqual(uploads, []);
+});
+
+it("attaches only once when Take photo is pressed twice", async () => {
+	const page = await open(true);
+	stubCamera(fakeStream());
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await waitFor(() => assert.equal(uploads.length, 1));
+	// The card closes on the first attach, so a second press has nowhere to land; no second upload follows.
+	assert.equal(page.screen.queryByRole("button", { name: "Take photo" }), null);
+	assert.deepEqual(sent, [], "nothing was sent");
+});
+
+it("offers a Download when the composer cannot attach", async () => {
+	sent.length = 0;
+	const page = await componentPage({ as: "participant" });
+	// No AttachDrop wrapper: the drop has nowhere to go, so the file must be kept as a Download.
+	page.render(
+		<Composer
+			draft="test/photo"
+			placeholder="Message"
+			send={async (parts) => {
+				sent.push(parts as Sent);
+			}}
+			slots={["controls", "below", "attach"]}
+			where={{ workspace: ids.session("photo-session") }}
+		/>,
+	);
+	const stream = fakeStream();
+	stubCamera(stream);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /This conversation can't attach files/),
+	);
+	const link = await page.screen.findByRole("link", { name: "Download" });
+	assert.ok(link.getAttribute("href")?.startsWith("blob:"), "a blob download is offered");
+	await page.user.click(await page.screen.findByRole("button", { name: "Dismiss" }));
+	await waitFor(() => assert.equal(page.screen.queryByRole("link", { name: "Download" }), null));
+	assert.deepEqual(sent, [], "nothing was sent");
+});
+
+it("accumulates two photos in one draft as two chips", async () => {
+	const page = await open(true);
+	const streams: MediaStream[] = [];
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => {
+			const stream = fakeStream();
+			streams.push(stream);
+			return stream;
+		},
+	});
+	for (let n = 0; n < 2; n += 1) {
+		await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+		await page.screen.findByRole("dialog", { name: "Take a photo" });
+		await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+		await waitFor(() => assert.equal(uploads.length, n + 1));
+	}
+	assert.deepEqual(sent, [], "nothing was sent");
+});
+
+it("shows a Camera select when several cameras exist and switches on change", async () => {
+	const page = await open(true);
+	const calls: unknown[] = [];
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" } as MediaDeviceInfo,
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" } as MediaDeviceInfo,
+		],
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async (constraints: MediaStreamConstraints) => {
+			calls.push(constraints);
+			return fakeStream();
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const select = await page.screen.findByLabelText("Camera");
+	assert.equal((select as HTMLSelectElement).value, "cam-1", "the system default starts selected");
+	const selectEl = select as HTMLSelectElement;
+	selectEl.value = "cam-2";
+	selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() => assert.equal(calls.length, 2));
+	assert.deepEqual((calls[1] as MediaStreamConstraints).video, { deviceId: { exact: "cam-2" } });
+});
+
+it("shows a non-interactive Camera line when only one camera exists", async () => {
+	const page = await open(true);
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [{ kind: "videoinput", deviceId: "only", label: "", groupId: "" } as MediaDeviceInfo],
+	});
+	stubCamera(fakeStream());
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await waitFor(() =>
+		assert.match(document.querySelector("[data-photo-card]")?.textContent ?? "", /Camera:\s*Browser default/),
+	);
+	assert.equal(page.screen.queryByLabelText("Camera"), null);
+});

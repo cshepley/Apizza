@@ -26,6 +26,10 @@ export const messages = apizzaPlugin.messages({
 		photoTooLarge: "The photo is too large to attach.",
 		tabHidden: "Camera closed because the tab was hidden.",
 		unsupported: "The camera isn't supported in this browser. Try again in a modern browser.",
+		cameraLabel: "Camera",
+		browserDefault: "Browser default",
+		deviceChanged: (label: string) => `Camera changed to ${label}.`,
+		cameraDisconnected: "The camera was disconnected. Check your camera, then try again.",
 		retry: "Click to try again.",
 	},
 	de: {
@@ -51,6 +55,10 @@ export const messages = apizzaPlugin.messages({
 		photoTooLarge: "Das Foto ist zu groß zum Anhängen.",
 		tabHidden: "Kamera geschlossen, weil der Tab verborgen wurde.",
 		unsupported: "Die Kamera wird in diesem Browser nicht unterstützt. Versuche es in einem modernen Browser erneut.",
+		cameraLabel: "Kamera",
+		browserDefault: "Standard des Browsers",
+		deviceChanged: (label: string) => `Kamera gewechselt zu ${label}.`,
+		cameraDisconnected: "Die Kamera wurde getrennt. Prüfe die Kamera und versuche es erneut.",
 		retry: "Zum erneutem Versuch klicken.",
 	},
 });
