@@ -1,6 +1,6 @@
 # Apizza implementation plan — webcam photo + short video
 
-**Status:** Draft v4 for Senior Developer and Senior UX Designer agreement. Cshepley has not yet reviewed or approved this plan.
+**Status:** Draft v5 for Senior Developer and Senior UX Designer agreement. Cshepley has not yet reviewed or approved this plan.
 
 **Repository:** `cshepley/Apizza` (private)
 
@@ -15,7 +15,7 @@
 ### v1 goals
 - Add **webcam still capture** to the Pi Roam composer: request video only, capture a JPEG, and attach it through the normal composer attachment flow.
 - Add **short webcam video with audio**, up to **30 seconds**, using an explicit Start/Stop interaction. Attach the completed clip through the normal composer attachment flow.
-- Support general development visual workflows, such as screenshots of UI/errors/diagrams and short video bug demos, in the current project or session.
+- Support general development visual workflows, such as webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture), and short video bug demos, in the current project or session.
 - Keep capture local and privacy-conscious. No capture or permission request occurs on page load, and nothing is sent automatically.
 - Provide accessible states, persistent errors, keyboard operation, and translations in `messages.ts` (`en` and `de`).
 
@@ -30,16 +30,16 @@
 The existing capture and host-attachment design covers the basic use cases. The following workflows make the cross-device, recipe, and file-access requirements explicit.
 
 #### General development
-- Capture screenshots or photos of UI, errors, diagrams, hardware, or other visual context in the current development session.
+- Capture webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture) in the current development session.
 - Optionally record a short video with audio to demonstrate a bug or workflow.
 - Attach the media to the composer so agents receive a file mention and people can open or download it through the normal Files UI.
 - An agent may inspect the media with an appropriate vision/model tool and may copy, rename, or reference it in the repository or notes when authorized. Apizza does not perform those actions automatically.
-- Test the general development workflow in a project/session, including screenshot attachment, agent/human access, and optional short-video capture.
+- Test the general development workflow in a project/session, including photo attachment, agent/human access, and optional short-video capture.
 
 #### Other devices with webcams
 - Apizza runs in the browser on any device that can open Pi Roam with a webcam. The capture device does not need the plugin installed.
 - Use a secure context (HTTPS or localhost) on every capture device. Camera and microphone permissions are per browser/origin and must be tested on each device.
-- If multiple webcams are available, provide a device choice or an explicit default rather than silently assuming which camera to use.
+- After permission, call `enumerateDevices()`. If multiple video inputs are available, show a labeled **Camera** select with the system/browser default initially selected; if only one is available, show a non-interactive **“Camera: <label or Browser default>”** line. Video mode provides the equivalent **Microphone** select or line. Focus order is Camera select → Microphone select (video) → primary action → Cancel. Switching devices stops old tracks before requesting the new stream, announces **“Camera changed to <label>.”** once, maps failures to existing copy, and hides selectors during recording/review. Handle unplugged devices with the disconnected-device copy below. See revised UX specification §9b.
 - The uploaded file goes to the conversation's uploads folder on the **conversation's machine**, not necessarily the capture device. If those machines differ, the file mention retains its machine/path and the agent may need Work on that machine or a session-location change.
 - Test camera and microphone permissions, codec support, and attachment on at least one additional webcam device/browser, not only MSS1-AI.
 
@@ -117,7 +117,7 @@ Required labels include:
 - Recording: **“Stop recording”**, with the 30-second limit and 2-second minimum explained.
 - Mutual exclusion: the exact photo/video preview announcements in the revised UX specification.
 - Success copy tells the user to review before sending; nothing is sent automatically.
-- The error table covers camera/microphone permission denial, device busy, no device, insecure context, recorder failure, empty or too-short clips, attachment failure, upload failure, tab hidden, and unsupported browsers.
+- The error table covers camera/microphone permission denial, device busy, no device, disconnected devices, insecure context, recorder failure, empty or too-short clips, attachment failure, upload failure, tab hidden, and unsupported browsers. Disconnected-device copy includes **“The camera was disconnected. Check your camera, then try again.”**, the microphone equivalent, and **“The camera was disconnected. Try again.”** during recording, with discard and no attachment.
 
 Additional requirements:
 - Errors persist until Dismiss or retry; they are not tooltip-only and do not auto-hide.
@@ -148,23 +148,32 @@ Required page-test evidence:
 - MIME probing, empty-blob error, 25 MB too-large error with Download, visibilitychange discard, and blob URL revocation.
 - Unmount and session switch during preview, recording, and review: tracks stop and nothing attaches.
 - Mutual exclusion in both directions and accessible announcements.
-- Focus rules, including no-steal behavior and preview keyboard/focus/track cleanup.
+- Explicit focus assertions from revised UX specification §9a: open focus, Tab confinement, Esc/Cancel/outside/Attach/Discard focus return, review focus on Attach video, Play/Pause behavior, status exposed with the dialog open, and exactly one live region in the DOM. Include preview keyboard/focus/track cleanup.
 - Permission-denied and device-busy coverage for camera and microphone.
-- Codec-unsupported, empty-clip, attachment-failure, and upload-failure states.
+- Codec-unsupported, empty-clip, attachment-failure, upload-failure, and disconnected-device states.
+- Device selector/line accessible names, Tab order, switching stops old tracks, error paths, and selectors hidden during recording/review.
+- Two sequential photo captures in one draft produce two chips without replacement; video then photo accumulates; removing one leaves the other; a later capture failure does not remove earlier chips.
 - String audit: every key exists in `en` and `de`, with a quick German render check and no hard-coded component text.
 - Accessibility observations recorded in the PR: light/dark contrast, reduced motion, 44×44 px targets, no layout shift, timer/REC indicator `aria-hidden`, and **“single announcer: below slot”** with the screen-reader result or Cshepley's written waiver.
 
-Required on-device evidence in the PR:
+### Required Apizza implementation-PR evidence
 - Real webcam and microphone run on MSS1-AI/Chrome: still capture, a short clip with audio, full 30-second auto-stop, and review audio playback. Confirm the attached video opens and plays with audio in Chrome and that the chip shows the filename.
+- Run at least one additional webcam device/browser: verify secure context, camera/microphone permissions, codec selection, and attachment.
+- Test a cross-machine case where the capture device differs from the conversation machine: the file mention carries the conversation machine/path, the agent may need Work or a session-location change, and a person can open/download the file.
+- Verify agent readability through coding tools, human File pane/download access, and insufficient-permission behavior using the existing host roles.
+- Test multiple photos in one draft and the device selector/line behavior described above.
 - The attached webcam may also pick up monitor audio. If Chrome exposes a suitable input, use a short known phrase at low monitor volume as a local self-test. Keep the clip local and never commit or attach it to the PR. Report this as a microphone-pickup self-test, not an accuracy benchmark.
 - Permission-denied for camera and microphone through the real browser site-permissions UI, plus device-busy cases.
 - Confirm the attached file opens in Pi Files.
-- Test the shared cookbook workflow with both people: cross-device photo attachment, agent vision conversion to Markdown, Markdown file creation in the project, and human/agent access.
-- Test a general development workflow: capture a screenshot or short bug-demo video in a project/session, attach it, and verify agent/human access.
+- Test a general development workflow: capture a photo (or short bug-demo video) in a project/session, attach it, and verify agent/human access.
 - Screenshots or a short GIF of every UX state.
 - Keyboard-only walkthrough and a screen-reader check of the single below-slot announcer, unless Cshepley explicitly waives the screen-reader check.
 
 Security review must confirm that capture is click-initiated, tracks are stopped on every exit path, no media is persisted or logged by the plugin, filenames are generated, no tokens or install scripts are introduced, and no unreviewed runtime dependencies are added.
+
+### Conditional follow-up workflow validation
+- Validate the shared cookbook workflow with both people: cross-device photo attachment, agent vision conversion to Markdown, Markdown file creation in the project, and human/agent access. This is conditional on a verified vision-capable model and participant availability and does not block Apizza implementation sign-off unless Cshepley explicitly makes it a product gate.
+- No Apizza code, dependency, label, or copy may mention or require MiniCPM-V. Generated Markdown is never automatically committed, published, or sent.
 
 ## 7. Pull-request and sign-off workflow
 
@@ -185,7 +194,9 @@ Security review must confirm that capture is click-initiated, tracks are stopped
 - Review step with Attach video/Retake/Discard is **recommended**; Cshepley may choose auto-attach after Stop at final design review.
 - No automatic send or `[Dictated]` marker.
 - Shared cookbook collaboration and agent-led image-to-Markdown conversion are included as follow-up workflows; the vision model must be verified before use.
-- General development screenshots, visual context, and short bug-demo videos use the same capture and attachment workflows; cookbook use is an example, not a separate plugin mode.
+- General development webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture), and short bug-demo videos, use the same capture and attachment workflows; cookbook use is an example, not a separate plugin mode.
+- Device selection follows revised UX specification §9b, including labeled selectors or visible device lines, focus order, track cleanup, and disconnected-device handling.
+- Two-person cookbook collaboration and agent-led image-to-Markdown conversion are conditional follow-up workflows, not Apizza implementation gates; the vision model must be verified before use.
 
 ## 9. Remaining validation before Cshepley review
 
