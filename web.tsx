@@ -7,7 +7,7 @@ import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { ErrorIcon, ImageIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { messages } from "./messages.ts";
 import { useMobileAppHidden } from "./mobile.ts";
 import { apizzaPlugin } from "./plugin.ts";
@@ -571,12 +571,20 @@ function StatusLineEnabled(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const key = keyOf(props.where);
 	const { status, download, downloadUrl, downloadable } = useStatus(key);
-	return (
-		<div data-apizza-status="">
-			<output
-				aria-live={status?.kind === "alert" ? "assertive" : "polite"}
-				role={status?.kind === "alert" ? "alert" : "status"}
-				style={{
+	const statusStyle: CSSProperties =
+		status === undefined
+			? {
+					position: "absolute",
+					width: 1,
+					height: 1,
+					padding: 0,
+					margin: -1,
+					overflow: "hidden",
+					clip: "rect(0, 0, 0, 0)",
+					whiteSpace: "nowrap",
+					border: 0,
+				}
+			: {
 					width: "max-content",
 					maxWidth: "min(24rem, 90vw)",
 					padding: "0.25rem 0.5rem",
@@ -584,7 +592,13 @@ function StatusLineEnabled(props: ComposerButtonProps) {
 					background: "Canvas",
 					color: "CanvasText",
 					border: "1px solid GrayText",
-				}}
+				};
+	return (
+		<div data-apizza-status="">
+			<output
+				aria-live={status?.kind === "alert" ? "assertive" : "polite"}
+				role={status?.kind === "alert" ? "alert" : "status"}
+				style={statusStyle}
 			>
 				{status?.text}
 			</output>

@@ -199,6 +199,10 @@ it("keeps exactly one live region mounted, empty when idle, with Dismiss on aler
 	const regions = () => document.querySelectorAll("[data-apizza-status] output");
 	assert.equal(regions().length, 1, "one live region from the start");
 	assert.equal(regions()[0]?.textContent ?? "", "", "empty while idle");
+	const idle = regions()[0] as HTMLElement;
+	assert.equal(getComputedStyle(idle).position, "absolute", "idle live region is visually hidden");
+	assert.equal(idle.getBoundingClientRect().width, 1, "no visible idle box");
+	assert.equal(idle.getBoundingClientRect().height, 1, "no visible idle box");
 	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
 		configurable: true,
 		value: async () => {
@@ -703,7 +707,12 @@ it("revokes a fallback URL when a later capture attaches successfully", async ()
 			original(url);
 		},
 	});
-	const page = await componentPage({ as: "participant" });
+	const page = await componentPage({
+		as: "participant",
+		facets: [{ name: "test.attach", facet: attacherFacet }],
+	});
+	uploads.length = 0;
+	sent.length = 0;
 	page.render(
 		<Composer
 			draft="test/photo"
