@@ -1,6 +1,6 @@
 # Apizza
 
-**Take a webcam photo and attach it to a Pi Roam message—deliberately, privately, and without auto-send.**
+**Take a webcam photo or record a short video and attach it to a Pi Roam message—deliberately, privately, and without auto-send.**
 
 Apizza is a Pi Roam composer plugin for webcam still photos and short video with audio. It adds one composer button and a shared Camera modal for snapshots and video, with JPEG and WebM/MP4 capture through the host's standard file mention/chip.
 
@@ -8,9 +8,9 @@ Repository: https://github.com/cshepley/Apizza
 
 ## Why Apizza?
 
-- **A deliberate click, not a surprise recording.** Nothing starts until you open the camera and choose **Take photo**.
+- **A deliberate click, not a surprise recording.** Nothing starts until you open the camera and choose **Take photo** or **Start recording**.
 - **A normal Pi Roam attachment.** Photos and videos become standard file chips you can review, mention, download, and send with your message.
-- **Privacy by default.** Photo capture requests video only. It does not capture your screen, record audio, send automatically, or run AI/vision conversion.
+- **Privacy by default.** The preview and snapshots request video only; the first Record action requests audio only. Apizza does not capture your screen, send automatically, or run AI/vision conversion.
 - **Clear recovery.** Permission, camera, capture, and attachment errors stay visible with **Dismiss**; an attachment fallback offers **Download**.
 
 ## Requirements
@@ -43,13 +43,13 @@ The repository is public. External pull requests are not accepted at this time; 
 ## Quick start
 
 1. Open a Pi Roam session and focus the message composer.
-2. Click **Take a photo** to open the shared **Camera** modal and allow camera access.
-3. Choose **Take snapshot** or **Start recording**. If several devices are available, choose them in live preview.
+2. Click **Open camera** to open the shared **Camera** modal and allow camera access.
+3. Choose the camera-icon **Take photo** control or **Start recording**. If several devices are available, choose them in live preview.
 4. For a snapshot, review **Attach photo**, **Retake photo**, or **Discard photo**. Discard returns to live preview.
 5. For video, use **Stop recording** or let the 30-second cap stop automatically. Clips shorter than two seconds are discarded. Review with **Play preview/Pause preview**, then choose **Attach video**, **Retake video**, or **Discard video**. Retake and Discard return to live preview; audio plays only after Play preview.
 6. Review the resulting file chip in your draft, then send the message when you are ready.
 
-The camera and microphone stop on attach, close, tab hide, unmount, or session change. Apizza never sends the message for you.
+Snapshot review keeps the camera live for retake; Attach photo, Close, tab hide, unmount, or session change stops it. Video tracks stop when recording finishes, and Retake/Discard video opens a fresh video-only preview. Apizza never sends the message for you.
 
 If the conversation cannot accept an attachment, Apizza keeps the photo available through a **Download** link instead.
 

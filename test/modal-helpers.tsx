@@ -173,9 +173,9 @@ export async function openModal({ attach = true, session = true, devices = false
 }
 
 export async function openLiveModal(page: Awaited<ReturnType<typeof openModal>>) {
-	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Open camera" }));
 	await page.screen.findByRole("dialog", { name: "Camera" });
-	await page.screen.findByRole("button", { name: "Take snapshot" });
+	await page.screen.findByRole("button", { name: "Take photo" });
 }
 
 export async function recordClip(

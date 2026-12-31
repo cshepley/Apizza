@@ -81,7 +81,7 @@ it("discards a clip shorter than two seconds", async () => {
 	await page.user.click(await page.screen.findByRole("button", { name: "Stop recording" }));
 	await waitFor(() => assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /too short/));
 	assert.equal(uploads.length, 0);
-	assert.ok(await page.screen.findByRole("button", { name: "Click to try again." }));
+	assert.ok(await page.screen.findByRole("button", { name: "Try again" }));
 });
 
 it("plays, pauses, and resets the review toggle on ended", async () => {
@@ -136,8 +136,8 @@ it("keeps snapshots usable when microphone permission is denied", async () => {
 	await waitFor(() =>
 		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Microphone access is blocked/),
 	);
-	assert.ok(await page.screen.findByRole("button", { name: "Take snapshot" }));
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	assert.ok(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.screen.findByRole("button", { name: "Attach photo" });
 });
 
@@ -161,7 +161,7 @@ it("returns to live preview after Retake or Discard video and revokes the clip U
 	assert.equal(revoked.includes(firstUrl), true);
 	await recordClip(page, advance);
 	await page.user.click(await page.screen.findByRole("button", { name: "Discard video" }));
-	await page.screen.findByRole("button", { name: "Take snapshot" });
+	await page.screen.findByRole("button", { name: "Take photo" });
 	assert.equal(uploads.length, 0);
 	Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: originalRevoke });
 });
@@ -172,7 +172,7 @@ it("leaves snapshot capture available when video recording is unsupported", asyn
 	Object.defineProperty(globalThis, "MediaRecorder", { configurable: true, value: undefined });
 	await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
 	await waitFor(() => assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /isn't supported/));
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.screen.findByRole("button", { name: "Attach photo" });
 });
 

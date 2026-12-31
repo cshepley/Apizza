@@ -9,13 +9,13 @@ it("opens one shared modal with video-only capture and one live region", async (
 	assert.equal(mediaCalls[0]?.audio, false);
 	assert.equal(document.querySelectorAll("[data-apizza-status] output").length, 1);
 	assert.equal(document.getElementById("root")?.inert, true);
-	assert.equal(document.activeElement?.textContent, "Take snapshot");
+	assert.equal(document.activeElement?.textContent, "Take photo");
 });
 
 it("attaches a snapshot through the standard path and stops tracks", async () => {
 	const page = await openModal();
 	await openLiveModal(page);
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.screen.findByRole("button", { name: "Attach photo" });
 	await page.user.click(await page.screen.findByRole("button", { name: "Attach photo" }));
 	await waitFor(() => assert.equal(uploads.length, 1));
@@ -41,7 +41,7 @@ it("retakes a snapshot from the same live stream and revokes the old URL", async
 		},
 	});
 	await openLiveModal(page);
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.screen.findByRole("button", { name: "Retake photo" });
 	const firstUrl = (document.querySelector('[role="dialog"] img') as HTMLImageElement).src;
 	await page.user.click(await page.screen.findByRole("button", { name: "Retake photo" }));
@@ -54,7 +54,7 @@ it("retakes a snapshot from the same live stream and revokes the old URL", async
 		true,
 	);
 	await page.user.click(await page.screen.findByRole("button", { name: "Discard photo" }));
-	await page.screen.findByRole("button", { name: "Take snapshot" });
+	await page.screen.findByRole("button", { name: "Take photo" });
 	assert.equal(uploads.length, 0);
 	Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: originalRevoke });
 });
@@ -62,9 +62,9 @@ it("retakes a snapshot from the same live stream and revokes the old URL", async
 it("returns to live preview after Discard photo", async () => {
 	const page = await openModal();
 	await openLiveModal(page);
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Discard photo" }));
-	await page.screen.findByRole("button", { name: "Take snapshot" });
+	await page.screen.findByRole("button", { name: "Take photo" });
 	assert.ok(await page.screen.findByRole("dialog", { name: "Camera" }));
 	assert.equal(uploads.length, 0);
 	assert.equal(
@@ -94,7 +94,7 @@ it("keeps permission errors actionable in the modal", async () => {
 			throw new DOMException("Denied", "NotAllowedError");
 		},
 	});
-	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Open camera" }));
 	await waitFor(() =>
 		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Camera access is blocked/),
 	);
@@ -108,14 +108,14 @@ it("keeps permission errors actionable in the modal", async () => {
 			return canvas.captureStream(30);
 		},
 	});
-	await page.user.click(await page.screen.findByRole("button", { name: "Click to try again." }));
-	await page.screen.findByRole("button", { name: "Take snapshot" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Try again" }));
+	await page.screen.findByRole("button", { name: "Take photo" });
 });
 
 it("keeps the modal open with Download when attachment is unavailable", async () => {
 	const page = await openModal({ attach: false });
 	await openLiveModal(page);
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Attach photo" }));
 	await waitFor(() => assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /can't attach files/));
 	assert.ok(await page.screen.findByRole("dialog", { name: "Camera" }));
@@ -127,7 +127,7 @@ it("accumulates multiple snapshots without auto-send", async () => {
 	const page = await openModal();
 	for (let index = 0; index < 2; index += 1) {
 		await openLiveModal(page);
-		await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+		await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 		await page.user.click(await page.screen.findByRole("button", { name: "Attach photo" }));
 		await waitFor(() => assert.equal(uploads.length, index + 1));
 	}
@@ -137,7 +137,7 @@ it("accumulates multiple snapshots without auto-send", async () => {
 it("attaches a snapshot in a start-screen composer", async () => {
 	const page = await openModal({ session: false });
 	await openLiveModal(page);
-	await page.user.click(await page.screen.findByRole("button", { name: "Take snapshot" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Attach photo" }));
 	await waitFor(() => assert.match(document.body.textContent ?? "", /photo-\d{4}-\d{2}-\d{2}-\d{6}\.jpg/));
 	assert.deepEqual(sent, []);

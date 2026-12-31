@@ -32,14 +32,12 @@ type ErrorKey =
 	| "unsupported"
 	| "tabHidden"
 	| "cameraDisconnected"
-	| "videoDisconnected"
 	| "micDisconnected"
 	| "cameraBlockedVideo"
 	| "micBlocked"
 	| "bothBlocked"
 	| "videoBusy"
 	| "noDevice"
-	| "videoInsecure"
 	| "videoUnsupported"
 	| "recorderFailed"
 	| "emptyClip"
@@ -103,6 +101,15 @@ function probeMimeType(): string | undefined {
 function fileNameOf(now: Date, kind: "photo" | "video", ext: string): string {
 	const pad = (n: number) => String(n).padStart(2, "0");
 	return `${kind}-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.${ext}`;
+}
+
+/** A local camera glyph keeps the snapshot action recognizable without adding an icon dependency. */
+function CameraGlyph() {
+	return (
+		<svg aria-hidden="true" fill="currentColor" height="1em" viewBox="0 0 24 24" width="1em">
+			<path d="M9 3 7.2 6H4a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h16a3 3 0 0 0 3-3V9a3 3 0 0 0-3-3h-3.2L15 3H9Zm3 5a5 5 0 1 1 0 10 5 5 0 0 1 0-10Zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" />
+		</svg>
+	);
 }
 
 // --- Per-composer status store: one live region, scoped by the composer's `where` (workspace/session/conversation).
@@ -170,8 +177,11 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const modalRef = useRef<HTMLDivElement>(null);
 	const snapshotRef = useRef<HTMLButtonElement>(null);
+	const retakePhotoRef = useRef<HTMLButtonElement>(null);
 	const recordRef = useRef<HTMLButtonElement>(null);
 	const attachRef = useRef<HTMLButtonElement>(null);
+	const requestCancelRef = useRef<HTMLButtonElement>(null);
+	const retryRef = useRef<HTMLButtonElement>(null);
 	const previewRef = useRef<HTMLVideoElement>(null);
 	const reviewRef = useRef<HTMLVideoElement>(null);
 	const streamRef = useRef<MediaStream | undefined>(undefined);
@@ -181,6 +191,10 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const cancelRef = useRef(false);
 	const hiddenRef = useRef(false);
 	const tokenRef = useRef(0);
+	const reopeningRef = useRef(false);
+	const previewFocusRef = useRef<"snapshot" | "record">("snapshot");
+	const photoFocusRef = useRef<"attach" | "retake">("attach");
+	const phaseRef = useRef<Phase>("idle");
 	const errorReturnPhase = useRef<Phase>("idle");
 	const recorderRef = useRef<MediaRecorder | undefined>(undefined);
 	const chunksRef = useRef<Blob[]>([]);
@@ -205,6 +219,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const [selectedMic, setSelectedMic] = useState<string | undefined>(undefined);
 	const [audioReady, setAudioReady] = useState(false);
 	const successTimer = useRef<number | undefined>(undefined);
+	const wasModalOpenRef = useRef(false);
+	phaseRef.current = phase;
 
 	const stopTracks = useCallback(() => {
 		if (streamRef.current !== undefined) stoppedRef.current.add(streamRef.current);
@@ -229,7 +245,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const fail = useCallback(
 		(statusKey: ErrorKey, download?: File) => {
-			errorReturnPhase.current = phase;
+			if (phaseRef.current !== "error") errorReturnPhase.current = phaseRef.current;
 			setCapturing(false);
 			setPhase("error");
 			setError(statusKey);
@@ -242,10 +258,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				});
 			}
 			showStatus("alert", t(statusKey));
-			const target = modalRef.current?.querySelector<HTMLElement>("button:not([disabled])") ?? buttonRef.current;
-			target?.focus();
 		},
-		[key, showStatus, t, phase],
+		[key, showStatus, t],
 	);
 
 	const previewError = useCallback(
@@ -259,6 +273,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const closeModal = useCallback(
 		(announce: string, kind: Status["kind"] = "status", ttl = 3000) => {
+			cancelRef.current = true;
+			reopeningRef.current = false;
 			tokenRef.current += 1;
 			if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
 			const recorder = recorderRef.current;
@@ -283,7 +299,13 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			setPlaying(false);
 			setPhase("idle");
 			setError(undefined);
-			writeStatus(key, { modalOpen: false });
+			previewFocusRef.current = "snapshot";
+			writeStatus(key, {
+				modalOpen: false,
+				download: undefined,
+				downloadUrl: undefined,
+				downloadable: false,
+			});
 			showStatus(kind, announce, ttl);
 			buttonRef.current?.focus();
 		},
@@ -354,6 +376,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		if (settings?.deviceId) setSelectedCam(settings.deviceId);
 		activeMicRef.current = audioTrack?.getSettings().deviceId || undefined;
 		if (activeMicRef.current) setSelectedMic(activeMicRef.current);
+		setAudioReady(audioTrack !== undefined);
 	}, []);
 
 	// The modal is portaled outside the app root, so the root can be inert without inerting the dialog.
@@ -367,44 +390,26 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		};
 	}, [modalOpen]);
 
-	// Tab hidden: while requesting, mark hidden so a late stream is stopped; while capturing or reviewing, discard.
+	// Restore focus after the root's inert state has been removed by the preceding effect.
+	useEffect(() => {
+		if (wasModalOpenRef.current && !modalOpen) buttonRef.current?.focus();
+		wasModalOpenRef.current = modalOpen;
+	}, [modalOpen]);
+
+	// Tab hidden invalidates every open operation, including a pending permission request.
 	useEffect(() => {
 		const onVisibility = () => {
 			if (document.visibilityState === "hidden") {
 				hiddenRef.current = true;
 				if (
+					phase === "requesting" ||
 					phase === "preview" ||
 					phase === "recording" ||
 					phase === "finishing" ||
 					phase === "photoReview" ||
 					phase === "review"
 				) {
-					tokenRef.current += 1;
-					if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
-					const recorder = recorderRef.current;
-					if (recorder !== undefined) {
-						recorder.onstop = null;
-						recorder.ondataavailable = null;
-						recorder.onerror = null;
-						if (recorder.state !== "inactive") recorder.stop();
-					}
-					recorderRef.current = undefined;
-					reviewRef.current?.pause();
-					stopTracks();
-					if (clipUrlRef.current !== undefined) {
-						URL.revokeObjectURL(clipUrlRef.current);
-						clipUrlRef.current = undefined;
-					}
-					if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
-					photoUrlRef.current = undefined;
-					setClip(undefined);
-					setPhoto(undefined);
-					setPhotoUrl(undefined);
-					setPlaying(false);
-					setPhase("idle");
-					writeStatus(key, { modalOpen: false });
-					showStatus("alert", t("tabHidden"));
-					buttonRef.current?.focus();
+					closeModal(t("tabHidden"), "alert");
 				}
 			} else {
 				hiddenRef.current = false;
@@ -412,42 +417,38 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		};
 		document.addEventListener("visibilitychange", onVisibility);
 		return () => document.removeEventListener("visibilitychange", onVisibility);
-	}, [phase, t, stopTracks, showStatus, key]);
+	}, [phase, t, closeModal]);
 
-	// Focus the primary action when the modal opens, and feed the stream to the video element that just mounted.
+	// Focus the committed view, not a button from the view that is about to unmount.
 	useEffect(() => {
-		if (phase !== "preview" && phase !== "photoReview") return;
-		const video = previewRef.current;
-		if (video !== null && video !== undefined && streamRef.current !== undefined) {
-			video.srcObject = streamRef.current;
-			void video.play().catch(() => {});
+		if (!modalOpen) return;
+		if (phase === "photoReview" && photoUrl === undefined) return;
+		if (phase === "requesting") {
+			requestCancelRef.current?.focus();
+			return;
 		}
-		if (phase === "preview") snapshotRef.current?.focus();
-	}, [phase]);
-
-	// Focus Attach when a review opens.
-	useEffect(() => {
-		if (phase === "review" || phase === "photoReview") attachRef.current?.focus();
-	}, [phase]);
-
-	const discardRecording = useCallback(() => {
-		tokenRef.current += 1;
-		if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
-		const recorder = recorderRef.current;
-		if (recorder !== undefined) {
-			recorder.onstop = null;
-			recorder.ondataavailable = null;
-			recorder.onerror = null;
-			if (recorder.state !== "inactive") recorder.stop();
+		if (phase === "error") {
+			retryRef.current?.focus();
+			return;
 		}
-		recorderRef.current = undefined;
-		stopTracks();
-		setPhase("idle");
-		setError(undefined);
-		writeStatus(key, { modalOpen: false });
-		showStatus("status", t("videoDiscarded"), 4000);
-		buttonRef.current?.focus();
-	}, [stopTracks, showStatus, key, t]);
+		if (phase === "preview" || phase === "photoReview") {
+			const video = previewRef.current;
+			if (video !== null && video !== undefined && streamRef.current !== undefined) {
+				video.srcObject = streamRef.current;
+				void video.play().catch(() => {});
+			}
+		}
+		if (phase === "preview") {
+			const target = previewFocusRef.current === "record" ? recordRef.current : snapshotRef.current;
+			target?.focus();
+			previewFocusRef.current = "snapshot";
+		}
+		if (phase === "photoReview") {
+			const target = photoFocusRef.current === "retake" ? retakePhotoRef.current : attachRef.current;
+			target?.focus();
+		}
+		if (phase === "review") attachRef.current?.focus();
+	}, [phase, modalOpen, photoUrl]);
 
 	// Document-level key handling while the modal is open (capture phase), so Esc/Tab cannot escape it.
 	useEffect(() => {
@@ -456,13 +457,20 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
-				if (phase === "recording" || phase === "finishing") discardRecording();
-				else closeModal(phase === "review" || phase === "photoReview" ? t("videoDiscarded") : t("cameraClosed"));
+				if (phase === "recording" || phase === "finishing" || phase === "review") {
+					closeModal(t("videoDiscarded"));
+				} else if (phase === "photoReview") {
+					closeModal(t("photoClosed"));
+				} else {
+					closeModal(t("cameraClosed"));
+				}
 			} else if (event.key === "Tab") {
 				event.preventDefault();
 				event.stopPropagation();
 				const controls = Array.from(
-					modalRef.current?.querySelectorAll<HTMLElement>("button:not([disabled]), select:not([disabled])") ?? [],
+					modalRef.current?.querySelectorAll<HTMLElement>(
+						'button:not([disabled]), select:not([disabled]), a[href]:not([tabindex="-1"])',
+					) ?? [],
 				);
 				if (controls.length === 0) return;
 				const index = controls.indexOf(document.activeElement as HTMLElement);
@@ -474,7 +482,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		};
 		document.addEventListener("keydown", onKey, true);
 		return () => document.removeEventListener("keydown", onKey, true);
-	}, [phase, t, closeModal, discardRecording, modalOpen]);
+	}, [phase, t, closeModal, modalOpen]);
 
 	// A camera unplugged while the modal is open: a track ending we did not cause, or the device vanishing.
 	useEffect(() => {
@@ -499,10 +507,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			}
 			setClip(undefined);
 			setPlaying(false);
-			setPhase("error");
-			setError("cameraDisconnected");
-			showStatus("alert", t("cameraDisconnected"));
-			buttonRef.current?.focus();
+			fail("cameraDisconnected");
 		};
 		const onDeviceChange = () => {
 			void listDevices();
@@ -514,7 +519,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			for (const track of tracks) track.removeEventListener("ended", onEnded);
 			navigator.mediaDevices?.removeEventListener("devicechange", onDeviceChange);
 		};
-	}, [phase, t, stopTracks, showStatus, listDevices]);
+	}, [phase, stopTracks, listDevices, fail]);
 
 	// Backdrop clicks do not close the modal; only the Close button and Escape do.
 
@@ -522,7 +527,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const requestStream = async (
 		camId?: string,
 		micId?: string,
-		videoOnly = false,
+		videoOnly = true,
 		switching = false,
 		disconnectKey: ErrorKey = "cameraDisconnected",
 	): Promise<Request | undefined> => {
@@ -575,25 +580,29 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		writeStatus(key, { download: undefined, downloadUrl: undefined, downloadable: false, modalOpen: true });
 		cancelRef.current = false;
 		hiddenRef.current = false;
+		reopeningRef.current = false;
+		previewFocusRef.current = "snapshot";
+		photoFocusRef.current = "attach";
+		const token = ++tokenRef.current;
 		setPhase("requesting");
 		setError(undefined);
 		showStatus("status", t("waitingPermission"));
 		const result = await requestStream(undefined, undefined, true);
 		if (result === undefined) {
-			if (cancelRef.current || hiddenRef.current) {
+			if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) {
 				setPhase("idle");
-				writeStatus(key, { status: undefined });
+				writeStatus(key, { modalOpen: false });
 			}
 			return;
 		}
 		if ("key" in result) {
-			fail(result.key);
+			if (token === tokenRef.current && !cancelRef.current && !hiddenRef.current) fail(result.key);
 			return;
 		}
-		if (cancelRef.current || hiddenRef.current) {
+		if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) {
 			for (const track of result.stream.getTracks()) track.stop();
 			setPhase("idle");
-			writeStatus(key, { status: undefined });
+			writeStatus(key, { modalOpen: false });
 			return;
 		}
 		assignStream(result.stream);
@@ -604,20 +613,39 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	};
 
 	const switchDevice = async (kind: "camera" | "microphone", deviceId: string) => {
-		const previousCam = activeCamRef.current;
-		const previousMic = activeMicRef.current;
-		const camId = kind === "camera" ? (deviceId === "" ? undefined : deviceId) : activeCamRef.current;
-		const micId = kind === "microphone" ? (deviceId === "" ? undefined : deviceId) : activeMicRef.current;
+		const previousCam = activeCamRef.current ?? selectedCam;
+		const previousMic = activeMicRef.current ?? selectedMic;
+		const hadAudio = (streamRef.current?.getAudioTracks().length ?? 0) > 0;
+		const camId = kind === "camera" ? (deviceId === "" ? undefined : deviceId) : previousCam;
+		const micId = kind === "microphone" ? (deviceId === "" ? undefined : deviceId) : previousMic;
+		const includeAudio = hadAudio || kind === "microphone";
+		const token = ++tokenRef.current;
+		cancelRef.current = false;
+		reopeningRef.current = true;
+		previewFocusRef.current = "snapshot";
 		stopTracks();
+		setPhase("requesting");
+		setError(undefined);
+		showStatus("status", t("openingCamera"));
 		const result = await requestStream(
 			camId,
 			micId,
-			false,
+			!includeAudio,
 			true,
 			kind === "microphone" ? "micDisconnected" : "cameraDisconnected",
 		);
+		if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) {
+			if (result !== undefined && "stream" in result) {
+				for (const track of result.stream.getTracks()) track.stop();
+			}
+			return;
+		}
 		if (result !== undefined && "stream" in result) {
 			assignStream(result.stream);
+			if (deviceId !== "") {
+				if (kind === "camera") setSelectedCam(deviceId);
+				else setSelectedMic(deviceId);
+			}
 			setPhase("preview");
 			const label =
 				kind === "camera"
@@ -626,8 +654,14 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			showStatus("status", t(kind === "camera" ? "deviceChanged" : "micChanged", label));
 			return;
 		}
-		// Restore the previous devices first; only if no stream can be restored does the modal close.
-		const back = await requestStream(previousCam, previousMic);
+		// Restore the previous devices without requesting audio that was not active before the switch.
+		const back = await requestStream(previousCam, previousMic, !hadAudio, true);
+		if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) {
+			if (back !== undefined && "stream" in back) {
+				for (const track of back.stream.getTracks()) track.stop();
+			}
+			return;
+		}
 		if (back !== undefined && "stream" in back) {
 			assignStream(back.stream);
 			setPhase("preview");
@@ -639,7 +673,6 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		setSelectedCam(undefined);
 		setSelectedMic(undefined);
 		if (result !== undefined && "key" in result) fail(result.key);
-		if (cancelRef.current || hiddenRef.current) setPhase("idle");
 	};
 
 	const attachFile = (
@@ -679,6 +712,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const takePhoto = async (force = false) => {
 		if ((!force && phase !== "preview") || (force && phase !== "photoReview") || capturing) return;
+		photoFocusRef.current = force ? "retake" : "attach";
 		const video = previewRef.current;
 		if (video === null || video === undefined || video.videoWidth === 0) return fail("captureFailed");
 		const token = ++tokenRef.current;
@@ -714,6 +748,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				setPhotoUrl(url);
 				setCapturing(false);
 				setPhase("photoReview");
+				showStatus("status", t(force ? "photoRetaken" : "photoCaptured"));
 			},
 			"image/jpeg",
 			0.9,
@@ -751,20 +786,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
 			const elapsed = performance.now() - startedAtRef.current;
 			const blob = new Blob(chunksRef.current, { type: mimeType });
-			if (elapsed < MIN_MS) {
-				setPhase("error");
-				setError("tooShort");
-				showStatus("alert", t("tooShort"));
-				buttonRef.current?.focus();
-				return;
-			}
-			if (blob.size === 0) {
-				setPhase("error");
-				setError("emptyClip");
-				showStatus("alert", t("emptyClip"));
-				buttonRef.current?.focus();
-				return;
-			}
+			if (elapsed < MIN_MS) return fail("tooShort");
+			if (blob.size === 0) return fail("emptyClip");
 			const file = new File([blob], fileNameOf(new Date(), "video", mimeType.includes("mp4") ? "mp4" : "webm"), {
 				type: mimeType,
 			});
@@ -780,10 +803,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			recorderRef.current = undefined;
 			if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
 			stopTracks();
-			setPhase("error");
-			setError("recorderFailed");
-			showStatus("alert", t("recorderFailed"));
-			buttonRef.current?.focus();
+			fail("recorderFailed");
 		};
 		recorderRef.current = recorder;
 		startedAtRef.current = performance.now();
@@ -815,6 +835,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	/** Requests audio only and merges its track into the existing video stream, without restarting the video. */
 	async function requestAudioOnly(): Promise<boolean> {
+		const token = tokenRef.current;
 		let stream: MediaStream;
 		try {
 			stream = await navigator.mediaDevices.getUserMedia({
@@ -824,13 +845,19 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 						: { deviceId: { exact: selectedMic }, echoCancellation: true, noiseSuppression: true },
 			});
 		} catch (caught) {
-			if (cancelRef.current || hiddenRef.current) return false;
+			if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) return false;
 			if ((caught instanceof DOMException || caught instanceof Error) && caught.name === "NotAllowedError") {
 				const denied = await permissionDenied();
-				previewError(denied ?? "bothBlocked");
+				if (token === tokenRef.current && !cancelRef.current && !hiddenRef.current) {
+					previewError(denied ?? "bothBlocked");
+				}
 				return false;
 			}
 			previewError(videoErrorKeyOf(caught));
+			return false;
+		}
+		if (token !== tokenRef.current || cancelRef.current || hiddenRef.current || streamRef.current === undefined) {
+			for (const track of stream.getTracks()) track.stop();
 			return false;
 		}
 		const audioTrack = stream.getAudioTracks()[0];
@@ -839,13 +866,13 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			previewError("noDevice");
 			return false;
 		}
-		const videoTracks = streamRef.current?.getVideoTracks() ?? [];
+		const videoTracks = streamRef.current.getVideoTracks();
+		for (const track of streamRef.current.getAudioTracks()) track.stop();
 		const merged = new MediaStream([...videoTracks, audioTrack]);
 		for (const track of stream.getTracks()) {
 			if (track !== audioTrack) track.stop();
 		}
 		assignStream(merged);
-		setAudioReady(true);
 		return true;
 	}
 
@@ -858,27 +885,45 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		showStatus("status", t(reason === "cap" ? "recordingLimit" : "finishing"));
 	};
 
-	const returnToPreview = async () => {
+	const returnToPreview = async (kind: "retake" | "discard") => {
 		reviewRef.current?.pause();
+		stopTracks();
 		if (clipUrlRef.current !== undefined) {
 			URL.revokeObjectURL(clipUrlRef.current);
 			clipUrlRef.current = undefined;
 		}
 		setClip(undefined);
 		setPlaying(false);
-		const result = await requestStream(undefined, undefined, true);
-		if (result === undefined) return;
-		if ("key" in result) {
-			fail(result.key);
+		cancelRef.current = false;
+		reopeningRef.current = true;
+		previewFocusRef.current = kind === "retake" ? "record" : "snapshot";
+		const token = ++tokenRef.current;
+		setPhase("requesting");
+		setError(undefined);
+		writeStatus(key, { modalOpen: true });
+		showStatus("status", t("openingCamera"));
+		const result = await requestStream(selectedCam, undefined, true);
+		if (result === undefined) {
+			if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) {
+				setPhase("idle");
+				writeStatus(key, { modalOpen: false });
+			}
 			return;
 		}
-		if (cancelRef.current || hiddenRef.current) {
+		if ("key" in result) {
+			if (token === tokenRef.current && !cancelRef.current && !hiddenRef.current) fail(result.key);
+			return;
+		}
+		if (token !== tokenRef.current || cancelRef.current || hiddenRef.current) {
 			for (const track of result.stream.getTracks()) track.stop();
+			setPhase("idle");
+			writeStatus(key, { modalOpen: false });
 			return;
 		}
 		assignStream(result.stream);
+		if (selectedCam !== undefined) setSelectedCam(selectedCam);
 		setPhase("preview");
-		showStatus("status", t("previewReady"));
+		showStatus("status", t(kind === "retake" ? "videoRetaken" : "videoDiscardedPreview"));
 		void listDevices();
 	};
 
@@ -910,9 +955,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const onButton = () => {
 		if (phase === "requesting") {
-			cancelRef.current = true;
-			setPhase("idle");
-			writeStatus(key, { modalOpen: false, status: undefined });
+			closeModal(t("cameraClosed"));
 			return;
 		}
 		void open();
@@ -920,6 +963,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const selectedCamLabel = cameras.find((device) => device.deviceId === selectedCam)?.label || t("browserDefault");
 	const selectedMicLabel = mics.find((device) => device.deviceId === selectedMic)?.label || t("browserDefault");
+	const hasAudio = audioReady || (streamRef.current?.getAudioTracks().length ?? 0) > 0;
+	const privacyNotice = hasAudio ? t("videoPreviewNotice") : t("previewNotice");
 
 	const deviceSelect = (
 		kind: "camera" | "microphone",
@@ -978,9 +1023,16 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				}}
 			>
 				<Text>{t("cameraDialog")}</Text>
-				{phase === "error" ? (
+				{phase === "requesting" ? (
+					<div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+						<Text>{reopeningRef.current ? t("openingCamera") : t("waitingPermission")}</Text>
+						<Button hierarchy="primary" onClick={onButton} ref={requestCancelRef}>
+							{t("cancelRequest")}
+						</Button>
+					</div>
+				) : phase === "error" ? (
 					<div style={{ display: "flex", gap: "0.5rem" }}>
-						<Button hierarchy="primary" onClick={retry}>
+						<Button hierarchy="primary" onClick={retry} ref={retryRef}>
 							{t("retry")}
 						</Button>
 						<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
@@ -998,10 +1050,11 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							style={{ display: "none" }}
 						/>
 						<img
-							alt={t("camera")}
+							alt={t("capturedPhoto")}
 							src={photoUrl}
 							style={{ width: "100%", aspectRatio: "4 / 3", objectFit: "contain", background: "black" }}
 						/>
+						<Text>{privacyNotice}</Text>
 						<div style={{ display: "flex", gap: "0.5rem" }}>
 							<Button
 								hierarchy="primary"
@@ -1010,7 +1063,12 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							>
 								{t("attachPhoto")}
 							</Button>
-							<Button hierarchy="tertiary" onClick={() => void takePhoto(true)}>
+							<Button
+								hierarchy="tertiary"
+								iconStart={<CameraGlyph />}
+								onClick={() => void takePhoto(true)}
+								ref={retakePhotoRef}
+							>
 								{t("retakePhoto")}
 							</Button>
 							<Button
@@ -1020,12 +1078,14 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 									photoUrlRef.current = undefined;
 									setPhoto(undefined);
 									setPhotoUrl(undefined);
+									previewFocusRef.current = "snapshot";
 									setPhase("preview");
+									showStatus("status", t("photoDiscarded"));
 								}}
 							>
 								{t("discardPhoto")}
 							</Button>
-							<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
+							<Button hierarchy="tertiary" onClick={() => closeModal(t("photoClosed"))}>
 								{t("close")}
 							</Button>
 						</div>
@@ -1060,10 +1120,10 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							>
 								{t("attachVideo")}
 							</Button>
-							<Button hierarchy="tertiary" onClick={() => void returnToPreview()}>
+							<Button hierarchy="tertiary" onClick={() => void returnToPreview("retake")}>
 								{t("retakeVideo")}
 							</Button>
-							<Button hierarchy="tertiary" onClick={() => void returnToPreview()}>
+							<Button hierarchy="tertiary" onClick={() => void returnToPreview("discard")}>
 								{t("discardVideo")}
 							</Button>
 							<Button hierarchy="tertiary" onClick={() => closeModal(t("videoDiscarded"))}>
@@ -1088,7 +1148,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							}}
 							tabIndex={-1}
 						/>
-						<Text>{t("previewNotice")}</Text>
+						{phase !== "finishing" && <Text>{privacyNotice}</Text>}
 						{phase === "preview" && (
 							<>
 								{deviceSelect("camera", cameras, selectedCam, (id) => void switchDevice("camera", id))}
@@ -1121,8 +1181,14 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 									{t("startRecording")}
 								</Button>
 							)}
-							<Button hierarchy="primary" onClick={() => void takePhoto()} ref={snapshotRef}>
-								{t("snapshot")}
+							<Button
+								disabled={phase !== "preview"}
+								hierarchy="primary"
+								iconStart={<CameraGlyph />}
+								onClick={() => void takePhoto()}
+								ref={snapshotRef}
+							>
+								{t("takePhoto")}
 							</Button>
 							<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
 								{t("close")}
@@ -1139,13 +1205,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		<span style={{ position: "relative", display: "inline-flex" }}>
 			{modal ? createPortal(modal, document.body) : null}
 			<IconButton
-				aria-label={
-					phase === "requesting"
-						? t("cancelRequest")
-						: phase === "error" && error !== undefined
-							? `${t(error)} ${t("retry")}`
-							: t("camera")
-				}
+				aria-label={phase === "error" && error !== undefined ? `${t(error)} ${t("retry")}` : t("camera")}
 				aria-busy={phase === "requesting"}
 				hierarchy="tertiary"
 				onClick={onButton}
