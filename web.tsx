@@ -9,6 +9,7 @@ import { ErrorIcon, ImageIcon, useMessages } from "@earendil-works/pi-roam/v1/we
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { messages } from "./messages.ts";
+import { useMobileAppHidden } from "./mobile.ts";
 import { apizzaPlugin } from "./plugin.ts";
 
 export default defineFacet((_host, self) => {
@@ -103,6 +104,12 @@ function useStatus(key: string): StatusState {
 }
 
 function CameraControl(props: ComposerButtonProps) {
+	// The phone app has its own Photos picker; browser tabs keep the camera control at every width.
+	const hidden = useMobileAppHidden();
+	return hidden ? null : <CameraControlEnabled {...props} />;
+}
+
+function CameraControlEnabled(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const key = keyOf(props.where);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -556,6 +563,11 @@ function CameraControl(props: ComposerButtonProps) {
 
 /** The single status/live region, in the composer's below slot. Mounted and empty when idle; exactly one instance. */
 function StatusLine(props: ComposerButtonProps) {
+	const hidden = useMobileAppHidden();
+	return hidden ? null : <StatusLineEnabled {...props} />;
+}
+
+function StatusLineEnabled(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const key = keyOf(props.where);
 	const { status, download, downloadUrl, downloadable } = useStatus(key);
