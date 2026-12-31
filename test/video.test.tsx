@@ -153,7 +153,9 @@ async function openVideo(attach = true, session = true) {
 }
 
 async function openPreview(page: Awaited<ReturnType<typeof openVideo>>) {
-	await page.user.click(await page.screen.findByRole("button", { name: "Record a short video (up to 30 seconds)" }));
+	const videoButton = await page.screen.findByRole("button", { name: "Record a short video (up to 30 seconds)" });
+	assert.match(videoButton.textContent ?? "", /Video/, "Video has a visible, distinct label");
+	await page.user.click(videoButton);
 	await page.screen.findByRole("dialog", { name: "Record a short video" });
 }
 
@@ -266,9 +268,17 @@ it("plays and pauses the review clip only on request", async () => {
 			playing = false;
 		},
 	});
+	video.addEventListener("ended", () => {
+		playing = false;
+	});
 	await page.user.click(await page.screen.findByRole("button", { name: "Play preview" }));
 	await page.screen.findByRole("button", { name: "Pause preview" });
 	assert.equal(playing, true);
+	video.dispatchEvent(new Event("ended"));
+	await page.screen.findByRole("button", { name: "Play preview" });
+	assert.equal(playing, false, "natural playback end resets the toggle");
+	await page.user.click(await page.screen.findByRole("button", { name: "Play preview" }));
+	await page.screen.findByRole("button", { name: "Pause preview" });
 	await page.user.click(await page.screen.findByRole("button", { name: "Pause preview" }));
 	await page.screen.findByRole("button", { name: "Play preview" });
 	assert.equal(playing, false);
@@ -450,4 +460,211 @@ it("uses the first supported codec", async () => {
 	} finally {
 		FakeRecorder.isTypeSupported = original;
 	}
+});
+
+it("hides device selectors while recording and finishing", async () => {
+	const page = await openVideo();
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" },
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" },
+			{ kind: "audioinput", deviceId: "mic-1", label: "Mic one", groupId: "" },
+			{ kind: "audioinput", deviceId: "mic-2", label: "Mic two", groupId: "" },
+		],
+	});
+	await openPreview(page);
+	await page.screen.findByLabelText("Camera");
+	await page.screen.findByLabelText("Microphone");
+	await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
+	assert.equal(page.screen.queryByLabelText("Camera"), null);
+	assert.equal(page.screen.queryByLabelText("Microphone"), null);
+	const recorder = FakeRecorder.instances[0]!;
+	recorder.stop = function () {
+		this.stopCalls += 1;
+		this.state = "inactive";
+	};
+	await page.user.click(await page.screen.findByRole("button", { name: "Stop recording" }));
+	assert.equal(page.screen.queryByLabelText("Camera"), null);
+	assert.equal(page.screen.queryByLabelText("Microphone"), null);
+	assert.ok(await page.screen.findByRole("button", { name: "Stop recording" }));
+	page.render(null);
+});
+
+it("uses microphone-specific copy when a microphone switch fails", async () => {
+	const page = await openVideo();
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" },
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" },
+			{ kind: "audioinput", deviceId: "mic-1", label: "Mic one", groupId: "" },
+			{ kind: "audioinput", deviceId: "mic-2", label: "Mic two", groupId: "" },
+		],
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async (constraints: MediaStreamConstraints) => {
+			const id =
+				((constraints.audio as MediaTrackConstraints).deviceId as { exact?: string } | undefined)?.exact ??
+				"default";
+			if (id === "mic-2") throw new DOMException("No microphone", "NotFoundError");
+			return fakeStream();
+		},
+	});
+	await openPreview(page);
+	const select = (await page.screen.findByLabelText("Microphone")) as HTMLSelectElement;
+	select.value = "mic-2";
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /microphone was disconnected/),
+	);
+	assert.ok(await page.screen.findByRole("dialog", { name: "Record a short video" }));
+});
+
+it("reports recorder construction failure and stops the stream", async () => {
+	const page = await openVideo();
+	class BrokenRecorder {
+		static isTypeSupported() {
+			return true;
+		}
+		constructor() {
+			throw new Error("recorder unavailable");
+		}
+	}
+	Object.defineProperty(globalThis, "MediaRecorder", { configurable: true, value: BrokenRecorder });
+	await openPreview(page);
+	await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't record the video/),
+	);
+	assert.equal(page.screen.queryByRole("dialog"), null);
+	assert.equal(
+		streams[0]!.getTracks().every((track) => track.readyState === "ended"),
+		true,
+	);
+});
+
+it("keeps the inactive control disabled during permission requests", async () => {
+	const page = await openVideo();
+	let resolveStream: ((stream: MediaStream) => void) | undefined;
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: () =>
+			new Promise<MediaStream>((resolve) => {
+				resolveStream = resolve;
+			}),
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Record a short video (up to 30 seconds)" }));
+	const videoButton = await page.screen.findByRole("button", { name: "Cancel camera and microphone request" });
+	const cameraButton = await page.screen.findByRole("button", { name: "Take a photo" });
+	assert.equal(cameraButton.getAttribute("aria-disabled"), "true");
+	await page.user.click(cameraButton);
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="status"]')?.textContent ?? "", /Close the video preview/),
+	);
+	assert.ok(resolveStream, "the inactive control does not cancel the request");
+	await page.user.click(videoButton);
+	resolveStream(fakeStream());
+	await waitFor(() =>
+		assert.equal(
+			streams[0]!.getTracks().every((track) => track.readyState === "ended"),
+			true,
+		),
+	);
+
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: () =>
+			new Promise<MediaStream>((resolve) => {
+				resolveStream = resolve;
+			}),
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	const photoButton = await page.screen.findByRole("button", { name: "Cancel camera request" });
+	const otherVideoButton = await page.screen.findByRole("button", { name: "Record a short video (up to 30 seconds)" });
+	assert.equal(otherVideoButton.getAttribute("aria-disabled"), "true");
+	await page.user.click(otherVideoButton);
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="status"]')?.textContent ?? "", /Close the camera preview/),
+	);
+	await page.user.click(photoButton);
+	resolveStream(fakeStream());
+	await waitFor(() =>
+		assert.equal(
+			streams
+				.at(-1)!
+				.getTracks()
+				.every((track) => track.readyState === "ended"),
+			true,
+		),
+	);
+});
+
+it("reports an empty clip", async () => {
+	const page = await openVideo();
+	let now = 1000;
+	Object.defineProperty(performance, "now", { configurable: true, value: () => now });
+	const originalStop = FakeRecorder.prototype.stop;
+	FakeRecorder.prototype.stop = function () {
+		this.stopCalls += 1;
+		this.state = "inactive";
+		queueMicrotask(() => this.onstop?.());
+	};
+	try {
+		await openPreview(page);
+		await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
+		now += 3000;
+		await page.user.click(await page.screen.findByRole("button", { name: "Stop recording" }));
+		await waitFor(() =>
+			assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /No video was captured/),
+		);
+		assert.equal(uploads.length, 0);
+	} finally {
+		FakeRecorder.prototype.stop = originalStop;
+	}
+});
+
+it("reports recorder start failure and stops the stream", async () => {
+	const page = await openVideo();
+	const originalStart = FakeRecorder.prototype.start;
+	FakeRecorder.prototype.start = function () {
+		this.state = "inactive";
+		throw new Error("start failed");
+	};
+	try {
+		await openPreview(page);
+		await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
+		await waitFor(() =>
+			assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't record the video/),
+		);
+		assert.equal(
+			streams[0]!.getTracks().every((track) => track.readyState === "ended"),
+			true,
+		);
+	} finally {
+		FakeRecorder.prototype.start = originalStart;
+	}
+});
+
+it("uses combined permission copy when camera and microphone are denied", async () => {
+	const page = await openVideo();
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => {
+			throw new DOMException("Denied", "NotAllowedError");
+		},
+	});
+	Object.defineProperty(navigator.permissions, "query", {
+		configurable: true,
+		value: async () => ({ state: "denied" }),
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Record a short video (up to 30 seconds)" }));
+	await waitFor(() =>
+		assert.match(
+			document.querySelector('[role="alert"]')?.textContent ?? "",
+			/Camera or microphone access is blocked/,
+		),
+	);
+	assert.equal(page.screen.queryByRole("dialog"), null);
 });

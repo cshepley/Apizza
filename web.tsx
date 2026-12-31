@@ -6,7 +6,7 @@
 
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { ErrorIcon, ImageIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ComputerIcon, ErrorIcon, ImageIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { type CSSProperties, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { messages } from "./messages.ts";
@@ -34,6 +34,7 @@ type ErrorKey =
 	| "tabHidden"
 	| "cameraDisconnected"
 	| "videoDisconnected"
+	| "micDisconnected"
 	| "cameraBlockedVideo"
 	| "micBlocked"
 	| "bothBlocked"
@@ -496,6 +497,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		camId?: string,
 		micId?: string,
 		switching = false,
+		disconnectKey: ErrorKey = "cameraDisconnected",
 	): Promise<Request | undefined> => {
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({
@@ -524,7 +526,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			const name = caught instanceof DOMException || caught instanceof Error ? caught.name : "";
 			const key =
 				switching && (name === "NotFoundError" || name === "OverconstrainedError")
-					? "cameraDisconnected"
+					? disconnectKey
 					: target === "video"
 						? videoErrorKeyOf(caught)
 						: errorKeyOf(caught);
@@ -614,7 +616,13 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		const camId = kind === "camera" ? (deviceId === "" ? undefined : deviceId) : activeCamRef.current;
 		const micId = kind === "microphone" ? (deviceId === "" ? undefined : deviceId) : activeMicRef.current;
 		stopTracks();
-		const result = await requestStream(mode ?? "video", camId, micId, true);
+		const result = await requestStream(
+			mode ?? "video",
+			camId,
+			micId,
+			true,
+			kind === "microphone" ? "micDisconnected" : "cameraDisconnected",
+		);
 		if (result !== undefined && "stream" in result) {
 			assignStream(result.stream);
 			setPhase("preview");
@@ -648,6 +656,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		focusMode: Mode,
 	) => {
 		if (file.size > MAX_BYTES) return fail(tooLargeKey, file, focusMode);
+		if (focusMode === "video") showStatus("status", t("addingVideo"));
 		const zone = (focusMode === "video" ? videoRef : cameraRef).current?.closest("[data-attach-drop]");
 		if (zone === null || zone === undefined) return fail("attachUnavailable", file, focusMode);
 		const data = new DataTransfer();
@@ -715,11 +724,17 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		const mimeType = probeMimeType();
 		if (mimeType === undefined) return fail("videoUnsupported", undefined, "video");
 		const token = ++tokenRef.current;
-		const recorder = new MediaRecorder(streamRef.current, {
-			mimeType,
-			videoBitsPerSecond: 2_500_000,
-			audioBitsPerSecond: 128_000,
-		});
+		let recorder: MediaRecorder;
+		try {
+			recorder = new MediaRecorder(streamRef.current, {
+				mimeType,
+				videoBitsPerSecond: 2_500_000,
+				audioBitsPerSecond: 128_000,
+			});
+		} catch {
+			stopTracks();
+			return fail("recorderFailed", undefined, "video");
+		}
 		chunksRef.current = [];
 		recorder.ondataavailable = (event) => {
 			if (event.data.size > 0) chunksRef.current.push(event.data);
@@ -774,7 +789,13 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		setPhase("recording");
 		setElapsed(0);
 		showStatus("status", t("recording"));
-		recorder.start(250);
+		try {
+			recorder.start(250);
+		} catch {
+			recorderRef.current = undefined;
+			stopTracks();
+			return fail("recorderFailed", undefined, "video");
+		}
 		intervalRef.current = window.setInterval(() => {
 			const elapsed = performance.now() - startedAtRef.current;
 			setElapsed(Math.min(elapsed, CAP_MS));
@@ -813,8 +834,12 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		const video = reviewRef.current;
 		if (video === null || video === undefined) return;
 		if (video.paused) {
-			await video.play().catch(() => {});
-			setPlaying(true);
+			try {
+				await video.play();
+				setPlaying(true);
+			} catch {
+				setPlaying(false);
+			}
 		} else {
 			video.pause();
 			setPlaying(false);
@@ -822,16 +847,20 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	};
 
 	const onButton = (target: Mode) => {
-		if (phase === "preview" || phase === "recording" || phase === "review" || phase === "finishing") {
-			if (target !== mode) {
+		if (phase === "requesting") {
+			if (target === mode) {
+				cancelRef.current = true;
+				setPhase("idle");
+				writeStatus(key, { status: undefined });
+			} else {
 				showStatus("status", t(target === "video" ? "closeCameraFirst" : "closeVideoFirst"));
 			}
 			return;
 		}
-		if (phase === "requesting") {
-			cancelRef.current = true;
-			setPhase("idle");
-			writeStatus(key, { status: undefined });
+		if (phase === "preview" || phase === "recording" || phase === "review" || phase === "finishing") {
+			if (target !== mode) {
+				showStatus("status", t(target === "video" ? "closeCameraFirst" : "closeVideoFirst"));
+			}
 			return;
 		}
 		void open(target);
@@ -850,6 +879,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				? `${t(error)} ${t("retry")}`
 				: t("video");
 	const cardOpen = phase === "preview" || phase === "recording" || phase === "review" || phase === "finishing";
+	const captureActive = cardOpen || phase === "requesting";
 	const selectedCamLabel = cameras.find((device) => device.deviceId === selectedCam)?.label || t("browserDefault");
 	const selectedMicLabel = mics.find((device) => device.deviceId === selectedMic)?.label || t("browserDefault");
 
@@ -909,9 +939,11 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							{/* The review clip is the user's own unsent recording; no caption track applies (UX spec). */}
 							{/* biome-ignore lint/a11y/useMediaCaption: a private preview clip; no caption track applies */}
 							<video
-								aria-label={t("video")}
+								aria-label={t("recordedClip")}
 								ref={reviewRef}
 								src={clipUrlRef.current}
+								playsInline
+								onEnded={() => setPlaying(false)}
 								style={{
 									width: "100%",
 									aspectRatio: "4 / 3",
@@ -959,12 +991,12 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							<Text>{t(mode === "video" ? "videoPreviewNotice" : "previewNotice")}</Text>
 							{mode === "photo" ? (
 								deviceSelect("camera", cameras, selectedCam, (id) => void switchDevice("camera", id))
-							) : (
+							) : phase === "preview" ? (
 								<>
 									{deviceSelect("camera", cameras, selectedCam, (id) => void switchDevice("camera", id))}
 									{deviceSelect("microphone", mics, selectedMic, (id) => void switchDevice("microphone", id))}
 								</>
-							)}
+							) : null}
 							<div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
 								{mode === "video" && phase === "recording" && (
 									<span
@@ -1018,27 +1050,32 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				</div>
 			)}
 			<IconButton
-				aria-disabled={cardOpen && mode === "video"}
+				aria-disabled={captureActive && mode === "video"}
 				aria-label={cameraLabel}
 				aria-busy={phase === "requesting" && mode === "photo"}
 				hierarchy="tertiary"
 				onClick={() => onButton("photo")}
 				ref={cameraRef}
-				title={cardOpen && mode === "video" ? t("closeVideoFirst") : undefined}
+				title={captureActive && mode === "video" ? t("closeVideoFirst") : undefined}
 			>
 				{phase === "error" && errorMode === "photo" ? <ErrorIcon aria-hidden="true" /> : <ImageIcon />}
 			</IconButton>
-			<IconButton
-				aria-disabled={cardOpen && mode === "photo"}
+			<Button
+				aria-disabled={captureActive && mode === "photo"}
 				aria-label={videoLabel}
 				aria-busy={phase === "requesting" && mode === "video"}
 				hierarchy="tertiary"
 				onClick={() => onButton("video")}
 				ref={videoRef}
-				title={cardOpen && mode === "photo" ? t("closeCameraFirst") : undefined}
+				title={captureActive && mode === "photo" ? t("closeCameraFirst") : undefined}
 			>
-				{phase === "error" && errorMode === "video" ? <ErrorIcon aria-hidden="true" /> : <ImageIcon />}
-			</IconButton>
+				{phase === "error" && errorMode === "video" ? (
+					<ErrorIcon aria-hidden="true" />
+				) : (
+					<ComputerIcon aria-hidden="true" />
+				)}
+				{t("videoButton")}
+			</Button>
 		</span>
 	);
 }
