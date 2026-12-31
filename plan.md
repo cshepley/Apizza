@@ -1,6 +1,6 @@
 # Apizza implementation plan — webcam photo + short video
 
-**Status:** Draft v5 for Senior Developer and Senior UX Designer agreement. Cshepley has not yet reviewed or approved this plan.
+**Status:** Draft v6 for Senior Developer and Senior UX Designer agreement. Cshepley has not yet reviewed or approved this plan.
 
 **Repository:** `cshepley/Apizza` (private)
 
@@ -15,7 +15,7 @@
 ### v1 goals
 - Add **webcam still capture** to the Pi Roam composer: request video only, capture a JPEG, and attach it through the normal composer attachment flow.
 - Add **short webcam video with audio**, up to **30 seconds**, using an explicit Start/Stop interaction. Attach the completed clip through the normal composer attachment flow.
-- Support general development visual workflows, such as webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture), and short video bug demos, in the current project or session.
+- Support general development visual workflows, such as webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture), and short video bug demos, in the current project or session. Captured data is attached for session participants.
 - Keep capture local and privacy-conscious. No capture or permission request occurs on page load, and nothing is sent automatically.
 - Provide accessible states, persistent errors, keyboard operation, and translations in `messages.ts` (`en` and `de`).
 
@@ -23,7 +23,7 @@
 - **No speech-to-text or dictation.** Hex is already available as a separate tool; Apizza does not implement it.
 - No wake word, background listening, wake-word settings placeholder, or microphone permission request on page load.
 - No custom `FileAttacherView`, no direct pushes to `main` or `master`, and no server-side audio transcription pipeline.
-- No automatic cookbook organization, recipe renaming, or file moving. Those happen afterward through the project/agent workflow.
+- No AI/vision conversion, Markdown generation, automatic cookbook organization, recipe renaming, or file moving. Post-capture processing is outside Apizza's scope.
 
 ### Additional use cases and workflows
 
@@ -33,8 +33,8 @@ The existing capture and host-attachment design covers the basic use cases. The 
 - Capture webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture) in the current development session.
 - Optionally record a short video with audio to demonstrate a bug or workflow.
 - Attach the media to the composer so agents receive a file mention and people can open or download it through the normal Files UI.
-- An agent may inspect the media with an appropriate vision/model tool and may copy, rename, or reference it in the repository or notes when authorized. Apizza does not perform those actions automatically.
-- Test the general development workflow in a project/session, including photo attachment, agent/human access, and optional short-video capture.
+- Captured media is available to session participants through the standard file mention/chip. Any later agent inspection, copying, renaming, or other processing is outside Apizza's scope.
+- Test the general development workflow in a project/session, including photo attachment, participant access, and optional short-video capture.
 
 #### Other devices with webcams
 - Apizza runs in the browser on any device that can open Pi Roam with a webcam. The capture device does not need the plugin installed.
@@ -46,15 +46,12 @@ The existing capture and host-attachment design covers the basic use cases. The 
 #### Recipe photos and a cookbook project (example)
 - Workflow: create or open the cookbook project with its folder and machine, start a session in that project, capture recipe photos with Camera, review the attachment chips, and send a message asking the agent to add the photos to the cookbook.
 - Multiple recipe photos may be attached to the same composer draft; each must receive its own file chip without replacing earlier attachments.
-- After attachment, the agent can use the file mention and its coding tools to rename, copy, or organize the images in the project folder when authorized. Apizza itself does not rename or move files.
-- People can open the attached pictures in the File pane, download them, and use the normal file chips in later messages.
+- People can open the attached pictures in the File pane, download them, and use the normal file chips in later messages. Any later organization is outside Apizza's scope.
 
-#### Shared cookbook collaboration and Markdown conversion
+#### Shared cookbook collaboration
 - Cshepley and their wife can collaborate in the same cookbook project/session with appropriate sharing roles. Each person can capture and attach images from their own device; both can review the resulting file chips.
-- After the images are attached, an agent can use a vision-capable model to convert recipe photos into Markdown and write the Markdown into the cookbook project folder when authorized. This is an agent workflow after capture, not an Apizza capture feature.
-- MiniCPM-V 4.7 (`mss1-minicpm`) is available as a LAN chat model, but its image-input support is not yet verified. Confirm the model and API before selecting it; otherwise use another vision-capable model.
-- People must review generated recipe Markdown for ingredients, steps, and accuracy. Do not automatically commit, publish, or send generated Markdown.
-- Test two-person collaboration, cross-device attachments, agent vision conversion, Markdown file creation, and human/agent access.
+- Captured data is accessible to both session participants through the standard file chips, File pane, and downloads. No conversion or other post-capture processing is included in Apizza.
+- Test two-person collaboration, cross-device attachments, and participant access.
 
 #### Files for agents and people
 - Use the host's standard file mention/chip for both agents and people; do not create a separate agent-only upload path.
@@ -165,15 +162,12 @@ Required page-test evidence:
 - The attached webcam may also pick up monitor audio. If Chrome exposes a suitable input, use a short known phrase at low monitor volume as a local self-test. Keep the clip local and never commit or attach it to the PR. Report this as a microphone-pickup self-test, not an accuracy benchmark.
 - Permission-denied for camera and microphone through the real browser site-permissions UI, plus device-busy cases.
 - Confirm the attached file opens in Pi Files.
-- Test a general development workflow: capture a photo (or short bug-demo video) in a project/session, attach it, and verify agent/human access.
+- Test a general development workflow: capture a photo (or short bug-demo video) in a project/session, attach it, and verify participant access.
+- Test the shared cookbook capture workflow with both people: each captures and attaches from their own device, and both can open/download the attached files as session participants.
 - Screenshots or a short GIF of every UX state.
 - Keyboard-only walkthrough and a screen-reader check of the single below-slot announcer, unless Cshepley explicitly waives the screen-reader check.
 
 Security review must confirm that capture is click-initiated, tracks are stopped on every exit path, no media is persisted or logged by the plugin, filenames are generated, no tokens or install scripts are introduced, and no unreviewed runtime dependencies are added.
-
-### Conditional follow-up workflow validation
-- Validate the shared cookbook workflow with both people: cross-device photo attachment, agent vision conversion to Markdown, Markdown file creation in the project, and human/agent access. This is conditional on a verified vision-capable model and participant availability and does not block Apizza implementation sign-off unless Cshepley explicitly makes it a product gate.
-- No Apizza code, dependency, label, or copy may mention or require MiniCPM-V. Generated Markdown is never automatically committed, published, or sent.
 
 ## 7. Pull-request and sign-off workflow
 
@@ -193,10 +187,10 @@ Security review must confirm that capture is click-initiated, tracks are stopped
 - Minimum clip length 2 seconds; 30-second auto-stop.
 - Review step with Attach video/Retake/Discard is **recommended**; Cshepley may choose auto-attach after Stop at final design review.
 - No automatic send or `[Dictated]` marker.
-- Shared cookbook collaboration and agent-led image-to-Markdown conversion are included as follow-up workflows; the vision model must be verified before use.
+- Shared cookbook collaboration is limited to capture, attachment, and participant file access; conversion and other post-capture processing are outside scope.
 - General development webcam photos of screens, UI, errors, diagrams, hardware, whiteboards, or other visual context (no OS/window screen capture), and short bug-demo videos, use the same capture and attachment workflows; cookbook use is an example, not a separate plugin mode.
 - Device selection follows revised UX specification §9b, including labeled selectors or visible device lines, focus order, track cleanup, and disconnected-device handling.
-- Two-person cookbook collaboration and agent-led image-to-Markdown conversion are conditional follow-up workflows, not Apizza implementation gates; the vision model must be verified before use.
+- Captured data must be accessible to session participants through the standard file mention/chip, File pane, and downloads, with access following existing Pi Roam roles.
 
 ## 9. Remaining validation before Cshepley review
 
