@@ -1,23 +1,5 @@
-// The counter kind (`cshepley.apizza.counter`): a number. Read sees it; Write adds one and includes Read. An Editor of a
-// place may make one there. Data only: every facet imports it.
-import { editor, int, method, participant, viewer } from "@earendil-works/pi-roam/v1";
-import { messages } from "./messages.ts";
-import { apizzaPlugin } from "./plugin.ts";
+// Iteration 1 is web-only: the Camera control lives in the composer and attaches through the host's standard
+// attachment path, so there is no server kind or stored state. This module only keeps the plugin's name maker
+// available to other facets.
 
-/** A counter's one view (`cshepley.apizza.counter`). */
-export const CounterView = apizzaPlugin.view("counter");
-
-/** A counter: its count and a method adding one. */
-export const CounterKind = apizzaPlugin.thing("counter", {
-	version: 1,
-	make: { atLeast: editor },
-	state: { count: int() },
-	methods: {
-		/** Adds one to the count. */
-		increment: method(),
-	},
-	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["count"], atLeast: viewer },
-		write: { label: messages.message("tickWrite"), gives: ["read", "increment"], atLeast: participant },
-	},
-});
+export { apizzaPlugin } from "./plugin.ts";

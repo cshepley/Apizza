@@ -3,5 +3,5 @@
 	"name": "cshepley.apizza",
 	"version": "0.1.0",
 	"title": "Apizza",
-	"description": "Voice dictation and webcam image capture for Pi Roam"
+	"description": "Webcam photo and short video capture for Pi Roam"
 }

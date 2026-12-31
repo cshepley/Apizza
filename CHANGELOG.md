@@ -2,4 +2,5 @@
 
 ### Added
 
-- First version.
+- Iteration 1: webcam photo capture and standard composer attachment.
+- Hide the camera control only in detected mobile app shells; browser tabs remain available.
