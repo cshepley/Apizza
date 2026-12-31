@@ -1,23 +1,27 @@
-# Apizza implementation plan
+# Apizza implementation plan — webcam photo + short video
 
-**Status:** Draft v1 for Senior Developer and Senior UX Designer agreement. Cshepley has not yet reviewed or approved this plan.  
-**Repository:** `cshepley/Apizza` (private)  
-**Plugin:** `cshepley.apizza`  
-**Design artifacts:** Roam design document `01a2ca0d-4f52-74ff-bd35-1842c048d4ee`, UX specification `01a2ca0e-fe11-74ff-bd35-18b2cac00bae`, and canvas `01a2ca0d-4f6b-74ff-bd35-184c6a6b9954`.
+**Status:** Draft v3 for Senior Developer and Senior UX Designer agreement. Cshepley has not yet reviewed or approved this plan.
 
-## 1. Goals and non-goals
+**Repository:** `cshepley/Apizza` (private)
+
+**Plugin:** `cshepley.apizza`
+
+**Revised UX specification:** `01a2ca1a-6615-74ff-bd35-19debd268bc6`
+
+**Canvas:** `01a2ca0d-4f6b-74ff-bd35-184c6a6b9954`
+
+## 1. Scope
 
 ### v1 goals
-- Add **click-to-speak** to the Pi Roam composer: record audio, transcribe it, and insert plain text at the caret. Never auto-send.
-- Add **webcam still capture**: request video only, capture a JPEG, and attach it through the composer's normal file-attachment flow.
-- Keep transcription local by default. Audio may go only to the Pi server and the local Hex transcription service; no cloud transcription without a separate explicit opt-in.
+- Add **webcam still capture** to the Pi Roam composer: request video only, capture a JPEG, and attach it through the normal composer attachment flow.
+- Add **short webcam video with audio**, up to **30 seconds**, using an explicit Start/Stop interaction. Attach the completed clip through the normal composer attachment flow.
+- Keep capture local and privacy-conscious. No capture or permission request occurs on page load, and nothing is sent automatically.
 - Provide accessible states, persistent errors, keyboard operation, and translations in `messages.ts` (`en` and `de`).
 
 ### Explicit non-goals for v1
-- No customizable wake word, background listening, wake-word settings placeholder, or microphone permission request on page load.
-- No live partial transcripts and no partial insertion after a failed take.
-- No automatic `[Dictated]` marker.
-- No custom `FileAttacherView` and no direct pushes to `main` or `master`.
+- **No speech-to-text or dictation.** Hex is already available as a separate tool; Apizza does not implement it.
+- No wake word, background listening, wake-word settings placeholder, or microphone permission request on page load.
+- No custom `FileAttacherView`, no direct pushes to `main` or `master`, and no server-side audio transcription pipeline.
 
 ## 2. Team and decision rights
 
@@ -28,55 +32,67 @@
 | Senior UX Designer | DeepSeek V4.1 Flash 1214 (Radius) | UX flows, accessibility, UX review, `UX-SIGNOFF` |
 | Cshepley | Product owner | Final design review, product decisions, final approval to merge |
 
-All implementation changes to `main` or `master` must go through a GitHub pull request. Reviews require both Seniors to approve the same latest commit. Any subsequent push voids both sign-offs until they are reconfirmed. Cshepley gives final approval before merge.
+All implementation changes to `main` or `master` must go through a GitHub pull request. Reviews require both Seniors to approve the same latest commit. Any subsequent push voids both sign-offs until they are reconfirmed. Design approval is recorded separately from implementation approval; Cshepley reviews the implementation PR and gives final approval before merge.
 
-## 3. Agreed technical direction
+## 3. Agreed technical direction submitted for confirmation
 
-### Composer controls
-- Use **one combined `composerPart` controls component** rendering Camera and Dictate, in that order. One per-composer state machine makes mutual exclusion structural rather than dependent on shared external state.
+### Composer controls and interaction
+- Use **one combined `composerPart` controls component** rendering **Camera then Video**. One per-composer state machine makes mutual exclusion structural.
+- Use an **explicit toggle**: Start recording, then Stop recording. Do **not** use click-and-hold or double-click as the primary interaction; they have poor keyboard, touch, motor, and screen-reader behavior. The same button must work with Enter/Space and single-tap touch.
 - Use the composer **`below` slot for the single status/live region**. It supports polite status and assertive error announcements and a Dismiss action.
-- There is exactly **one announcer: the below-slot live region**. Buttons may change `aria-label`, `aria-pressed`, and `aria-busy`, but must not create another live region. The recording timer is visual-only and `aria-hidden`.
-- Native buttons, at least 44×44 CSS px hit areas, stable layout, and no single-key global shortcut that starts recording.
+- There is exactly **one announcer: the below-slot live region**. Buttons may change state-dependent `aria-label` and `aria-busy`, but must not create another live region. Do **not** use `aria-pressed`. The recording timer and REC indicator are visual-only and `aria-hidden`.
+- Native buttons, at least 44×44 CSS px hit areas, stable layout, and no single-key global shortcut that starts capture.
+- Use a custom anchored card with `role="dialog"` and `aria-modal="false"`, plus manual focus confinement. Do not use the host Popover, which would inert the below-slot live region. A page test must prove the below-slot status remains exposed while the card is open. If focus confinement fails, use exactly one in-dialog announcer and unmount the below-slot region; never have two live regions at once.
 
-### Dictation pipeline
-1. Request audio only with `getUserMedia({audio:true})` after a deliberate click.
-2. Record with MediaRecorder as WebM/Opus chunks (1-second timeslice for transport). Do not attempt browser-side WAV conversion.
-3. Append chunks to a bounded server-side upload store. The server assembles one temporary `.webm` file with mode `0600`.
-4. Run `hex transcribe --json` on the Pi server using `execFile` with fixed arguments and no shell interpolation. Allow-list model and language settings.
-5. Insert the completed transcript once at the remembered caret. Do not send, submit, synthesize Enter, or add a marker.
+### Still-image pipeline
+1. Request **video only** with `getUserMedia({video:true, audio:false})` after a deliberate click. Do not request the microphone for a still image.
+2. Show the anchored preview card named **“Take a photo”**. On open, focus moves to **Take photo**; Tab remains within Take photo/Cancel. The video is muted, `playsinline`, and not focusable.
+3. Include **“Camera is on while this preview is open.”** Esc, Cancel, outside click, or tab hidden closes the preview and stops all tracks. Esc/Cancel/outside click returns focus to Camera.
+4. Stop every media track before encoding. Draw the frame to a canvas, cap the long edge at 1920 px, and encode JPEG quality 0.9 with a generated timestamp filename.
+5. Attach through the standard composer path. The primary candidate is a synthetic drop into `[data-attach-drop]`; a page test must prove this works from the controls slot in both session and start-screen composers. If it fails, do **not** register a custom `FileAttacherView` or attach-slot attacher without a further Senior Developer decision.
+6. If attachment is unavailable, show **“This conversation can't attach files.”** and offer Download with UX-reviewed copy; never silently lose the image.
 
-**v1 decisions:** use the Hex CLI, not the Hex local API `/dictations` or streams. There are no live partials. One assembly and one transcription call produce one final transcript. Any chunk, upload, or transcription failure cancels the take and inserts nothing. The server must verify that Hex is available to the Pi server's OS user and fail closed with a setup error if it is not.
+### Short-video pipeline
+1. After a deliberate click, request **one video+audio stream** with `getUserMedia`. Use echo cancellation and noise suppression where supported. Do not request audio for the still-image flow.
+2. Show the anchored card named **“Record a short video”** with **“Camera and microphone are on while this preview is open.”** Focus moves to **Start recording**; Tab remains within the card controls.
+3. Record with MediaRecorder on the same stream, using a 250 ms timeslice. Probe codecs in this order: WebM VP9+Opus, WebM VP8+Opus, WebM, MP4 AVC+AAC, MP4. The filename extension follows the negotiated container (`.webm` or `.mp4`). If none is supported, show **“Video recording isn't supported in this browser”** while leaving still capture available.
+4. Enforce the **30-second auto-stop** with `performance.now()` and a 250 ms interval plus a single-fire guard, so throttling cannot extend the cap. Call `recorder.stop()` and immediately stop the tracks; assemble the final blob in the recorder's `stop` handler after the final chunk flushes. Discard clips under **2 seconds** with the UX-approved too-short error; never attach them.
+5. Proposed review step: after finishing, show a paused clip with a custom **Play preview/Pause preview** button (no autoplay and no native controls), then **Attach video**, **Retake**, and **Discard** in that tab order. Attach only after the user chooses Attach video. Cshepley may choose auto-attach after Stop instead; that product choice remains open for final design review.
+6. Attach through the same standard path as stills, with page tests for both session and start-screen composers, including MIME acceptance. If attachment is unavailable, show **“This conversation can't attach files.”** and offer Download; never silently lose the clip. If the clip exceeds the host limit, show **“The video is too large to attach.”** with Download and Dismiss; keep the blob URL until Dismiss or the next capture.
+7. Use generated filenames and a client-side 25 MB ceiling. At approximately 2.5 Mbps, a 30-second clip is about 9.6 MB, below the ceiling; enforce the actual blob size before attachment. Use 1280×720 at 30 fps as the ideal capture settings, subject to implementation tests.
 
-### Webcam pipeline
-1. Request video only with `getUserMedia({video:true, audio:false})` after a deliberate click.
-2. Show a compact preview popover, with an inline fallback if needed. Include a visible “Camera is on while this preview is open” notice and Take photo/Cancel controls.
-3. Stop every media track before encoding. Draw the frame to a canvas, cap the long edge at 1920 px, and encode JPEG quality 0.9 with a generated timestamp filename.
-4. Attach through the standard composer path. The primary candidate is a synthetic drop into `[data-attach-drop]`; a page test must prove this works from the controls slot in both session and start-screen composers. Do not register a custom attacher that could displace the built-in Files attacher.
-5. If attachment is unavailable, show “This conversation can't attach files.” and offer Download; never silently lose the image.
-
-### Device sharing and cleanup
-- Dictation and camera are mutually exclusive in each composer. The inactive control uses focusable `aria-disabled` with explanatory announcements.
+### Device sharing, privacy, and cleanup
+- Photo and video are mutually exclusive in each composer. The inactive control uses focusable `aria-disabled` with explanatory announcements.
+- Streams exist only while preview/recording is active. Stop all video and audio tracks, clear `srcObject`, close any audio context, clear timers, and revoke object URLs on stop, cancel, error, capture, preview close, tab hide (`visibilitychange`), unmount, and session switch.
+- Tab hidden during recording cancels and discards. Unmount or session switch discards and never attaches into another conversation.
 - `navigator.locks` is a best-effort cross-tab guard only; single-tab exclusion is the guarantee.
-- Stop tracks, clear `srcObject`, close audio contexts, and clear timers on stop, cancel, error, capture, preview close, tab hide, unmount, and session switch. An unmount discards the take and never inserts into another conversation.
+- The file leaves the browser only through the host's normal attacher. No server kind, `exec`, temporary audio files, tokens, or new runtime dependencies are needed for this web-only design.
 
 ## 4. UX and accessibility requirements
 
-- States: idle, requesting permission, recording, transcribing, success, permission denied, device busy, no device, insecure context, no speech, server/Hex unavailable, and attachment failure.
-- The composer remains editable during recording and transcription.
+The normative copy, labels, focus rules, and state matrix are revised UX specification `01a2ca1a-6615-74ff-bd35-19debd268bc6`. Once implemented, `messages.ts` (`en` and `de`) is the source of truth; deviations require UX approval.
+
+Required labels include:
+- Idle: **“Take a photo”** and **“Record a short video (up to 30 seconds)”**.
+- Requesting permission: **“Cancel camera request”** and **“Cancel camera and microphone request”**.
+- Recording: **“Stop recording”**, with the 30-second limit and 2-second minimum explained.
+- Mutual exclusion: the exact photo/video preview announcements in the revised UX specification.
+- Success copy tells the user to review before sending; nothing is sent automatically.
+- The error table covers camera/microphone permission denial, device busy, no device, insecure context, recorder failure, empty or too-short clips, attachment failure, upload failure, tab hidden, and unsupported browsers.
+
+Additional requirements:
 - Errors persist until Dismiss or retry; they are not tooltip-only and do not auto-hide.
-- Use icon plus text, never color alone. Support keyboard-only operation, visible focus, reduced motion, and sufficient contrast.
-- On transcript insertion, return focus to the caret only if focus is still on the Apizza control or inside the composer; otherwise do not steal focus.
-- Escape cancels only an active Apizza capture/preview/transcription. It does nothing in idle and must not clear the draft or close unrelated UI.
-- All user-facing strings live in `messages.ts` in English and German.
+- Use icon plus text, never color alone. Support keyboard-only operation, visible focus, reduced motion, and sufficient contrast in light and dark themes.
+- Dialogs use the revised UX specification's focus and Escape rules, including the anchored-card/live-region behavior above. Escape cancels only active Apizza UI; Escape in idle leaves the draft and unrelated UI untouched.
+- All user-facing strings live in `messages.ts` in English and German; components contain no hard-coded user-facing text.
 
 ## 5. Implementation sequence
 
 1. **Replace the counter scaffold in the first implementation PR.** The counter was only a starting point and its automated tests pass. Remove it rather than preserving test-only UI.
-2. Add the seeded Pi-wide service kind and bounded server upload/transcription store. Audio is never stored as plugin state, logged, or committed.
-3. Add the combined composer controls and below-slot status component.
-4. Implement dictation and its server/page tests.
-5. Implement camera capture and its attachment/page tests.
-6. Add accessibility, lifecycle, security, and on-device validation evidence.
+2. Add the combined Camera/Video composer controls and below-slot status component.
+3. Implement still capture and its attachment/page tests.
+4. Implement short video capture, review, and attachment tests.
+5. Add accessibility, lifecycle, security, and on-device validation evidence.
 
 ## 6. Testing and evidence required before implementation review
 
@@ -86,21 +102,28 @@ Automated checks must all pass on the same latest commit:
 - `npm run test:page`
 
 Required page-test evidence:
-- Camera attachment from the controls slot in both session and start-screen composers.
-- No auto-send: no send call, synthetic Enter, or submit.
-- Unmount during recording and during transcription cancels cleanly and inserts nothing.
+- Photo and video attachment from the controls slot in both session and start-screen composers, including MIME acceptance and live-region exposure while the anchored card is open.
+- No auto-send for **both** photo attachment and video attachment: no send call, synthetic Enter, or submit.
+- Video start/stop and 30-second auto-stop using fake timers; under-2-second discard and exact error copy.
+- Review play/pause, Attach video, Retake, and Discard behavior, including the custom Play/Pause button and tab order.
+- MIME probing, empty-blob error, 25 MB too-large error with Download, visibilitychange discard, and blob URL revocation.
+- Unmount and session switch during preview, recording, and review: tracks stop and nothing attaches.
 - Mutual exclusion in both directions and accessible announcements.
-- Single-Undo behavior: prove one `insert()` call is one edit step, or drop that criterion with a written waiver.
-- Permission-denied, device-busy, focus/caret, and error-state coverage.
+- Focus rules, including no-steal behavior and preview keyboard/focus/track cleanup.
+- Permission-denied and device-busy coverage for camera and microphone.
+- Codec-unsupported, empty-clip, attachment-failure, and upload-failure states.
+- String audit: every key exists in `en` and `de`, with a quick German render check and no hard-coded component text.
+- Accessibility observations recorded in the PR: light/dark contrast, reduced motion, 44×44 px targets, no layout shift, timer/REC indicator `aria-hidden`, and **“single announcer: below slot”** with the screen-reader result or Cshepley's written waiver.
 
 Required on-device evidence in the PR:
-- Real microphone and camera run on MSS1-AI/Chrome, including Hex stopped and running where applicable.
-- The webcam is attached on MSS1-AI. If Chrome exposes its audio input, play a short known phrase through the monitor speakers and use that as a local self-test source for dictation; keep the clip local and never commit it. Test the still-image path separately.
-- Permission-denied and device-busy cases.
+- Real webcam and microphone run on MSS1-AI/Chrome: still capture, a short clip with audio, full 30-second auto-stop, and review audio playback. Confirm the attached video opens and plays with audio in Chrome and that the chip shows the filename.
+- The attached webcam may also pick up monitor audio. If Chrome exposes a suitable input, use a short known phrase at low monitor volume as a local self-test. Keep the clip local and never commit or attach it to the PR. Report this as a microphone-pickup self-test, not an accuracy benchmark.
+- Permission-denied for camera and microphone through the real browser site-permissions UI, plus device-busy cases.
+- Confirm the attached file opens in Pi Files.
 - Screenshots or a short GIF of every UX state.
 - Keyboard-only walkthrough and a screen-reader check of the single below-slot announcer, unless Cshepley explicitly waives the screen-reader check.
 
-Security review must confirm fixed-argv/no-shell Hex execution, `0600` temporary files deleted on every path, bounded uploads and timeouts, no audio persistence or logging, no bearer token in page/logs/PRs, and no unreviewed runtime dependencies or install scripts.
+Security review must confirm that capture is click-initiated, tracks are stopped on every exit path, no media is persisted or logged by the plugin, filenames are generated, no tokens or install scripts are introduced, and no unreviewed runtime dependencies are added.
 
 ## 7. Pull-request and sign-off workflow
 
@@ -108,21 +131,22 @@ Security review must confirm fixed-argv/no-shell Hex execution, `0600` temporary
 2. PR description includes scope, test commands/results, device/browser matrix, screenshots/GIFs, known limitations, and a sign-off block.
 3. Both Seniors review the same latest commit. Each provides a GitHub approval and a comment beginning `DEV-SIGNOFF` or `UX-SIGNOFF`.
 4. Any new push voids both sign-offs until reconfirmed.
-5. Cshepley reviews the design and gives final approval before merge.
+5. Cshepley reviews the implementation PR and gives final approval to merge. Design approval is recorded separately in §9.
 
-## 8. Senior decisions recorded for this plan
+## 8. Decisions submitted for Senior agreement
 
-- Combined single controls component: **accepted**.
-- Hex CLI with no live partials: **accepted**.
-- Partial transcript insertion: **removed from v1**.
-- Single below-slot announcer: **accepted**.
-- Wake-word UI/placeholder in v1: **none**.
-- Automatic `[Dictated]` marker: **none** (Cshepley may override at final review).
-- Five-minute recording cap: **accepted**.
-- Single-Undo criterion: **conditional on page-test proof or written waiver**.
+- Webcam-only scope: still image plus video up to 30 seconds with audio; dictation/Hex/wake word removed.
+- One combined Camera/Video controls component.
+- Explicit Start/Stop toggle, not click-and-hold or double-click.
+- Still capture requests video only; video capture requests one video+audio stream.
+- Single below-slot announcer, with no `aria-pressed` and visual-only timer/REC indicator.
+- Minimum clip length 2 seconds; 30-second auto-stop.
+- Review step with Attach video/Retake/Discard is **recommended**; Cshepley may choose auto-attach after Stop at final design review.
+- No automatic send or `[Dictated]` marker.
 
 ## 9. Remaining validation before Cshepley review
 
-- Both Seniors explicitly confirm this plan on the same plan commit.
+- Both Seniors explicitly confirm this revised plan on the same plan commit.
+- Superseded dictation-era statements in the shared design records are marked or removed so they cannot contradict this plan.
 - Implementation PR evidence listed above is completed; it is not claimed by this design plan.
-- Cshepley reviews the final design and decides whether to iterate or approve implementation.
+- Cshepley reviews the final design, including the video review-step choice, and decides whether to iterate or approve implementation.
