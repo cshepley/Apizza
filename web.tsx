@@ -82,10 +82,10 @@ function readStatus(key: string): StatusState {
 }
 
 function writeStatus(key: string, next: Partial<StatusState>) {
-	const merged = { ...readStatus(key), ...next };
-	if (merged.download === undefined && merged.downloadUrl !== undefined) {
-		// A cleared download always revokes its URL first, so no URL leaks.
-		URL.revokeObjectURL(merged.downloadUrl);
+	const previous = readStatus(key);
+	const merged = { ...previous, ...next };
+	if (previous.downloadUrl !== undefined && merged.downloadUrl !== previous.downloadUrl) {
+		URL.revokeObjectURL(previous.downloadUrl);
 	}
 	stores.set(key, merged);
 	for (const listener of listeners.get(key) ?? []) listener();
@@ -113,6 +113,8 @@ function CameraControl(props: ComposerButtonProps) {
 	const selectRef = useRef<HTMLSelectElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const streamRef = useRef<MediaStream | undefined>(undefined);
+	const stoppedRef = useRef<WeakSet<MediaStream>>(new WeakSet());
+	const [mirrored, setMirrored] = useState(true);
 	const cancelRef = useRef(false);
 	const hiddenRef = useRef(false);
 	const tokenRef = useRef(0);
@@ -123,7 +125,31 @@ function CameraControl(props: ComposerButtonProps) {
 	const [selected, setSelected] = useState<string | undefined>(undefined);
 	const successTimer = useRef<number | undefined>(undefined);
 
+	const listDevices = useCallback(async () => {
+		try {
+			const all = await navigator.mediaDevices.enumerateDevices();
+			const inputs = all.filter((device) => device.kind === "videoinput");
+			setDevices(inputs);
+			if (inputs.length > 0 && selected === undefined) setSelected(inputs[0]!.deviceId);
+		} catch {
+			setDevices([]);
+		}
+	}, [selected]);
+
+	const assignStream = useCallback((stream: MediaStream) => {
+		streamRef.current = stream;
+		const video = videoRef.current;
+		if (video !== null && video !== undefined) {
+			video.srcObject = stream;
+			void video.play().catch(() => {});
+		}
+		const settings = stream.getVideoTracks()[0]?.getSettings();
+		setMirrored(settings?.facingMode !== "environment");
+		if (settings?.deviceId) setSelected(settings.deviceId);
+	}, []);
+
 	const stopTracks = useCallback(() => {
+		if (streamRef.current !== undefined) stoppedRef.current.add(streamRef.current);
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = undefined;
 		if (videoRef.current !== null && videoRef.current !== undefined) videoRef.current.srcObject = null;
@@ -174,6 +200,7 @@ function CameraControl(props: ComposerButtonProps) {
 	useEffect(
 		() => () => {
 			tokenRef.current += 1;
+			if (successTimer.current !== undefined) window.clearTimeout(successTimer.current);
 			stopTracks();
 			writeStatus(key, { status: undefined, download: undefined, downloadUrl: undefined });
 		},
@@ -239,6 +266,30 @@ function CameraControl(props: ComposerButtonProps) {
 		return () => document.removeEventListener("keydown", onKey, true);
 	}, [phase, t, closeCard]);
 
+	// A camera unplugged while the preview is open: a track ending we did not cause, or the device vanishing.
+	useEffect(() => {
+		if (phase !== "preview") return;
+		const onEnded = () => {
+			if (streamRef.current !== undefined && stoppedRef.current.has(streamRef.current)) return;
+			tokenRef.current += 1;
+			stopTracks();
+			setPhase("error");
+			setError("cameraDisconnected");
+			showStatus("alert", t("cameraDisconnected"));
+			buttonRef.current?.focus();
+		};
+		const onDeviceChange = () => {
+			void listDevices();
+		};
+		const tracks = streamRef.current?.getTracks() ?? [];
+		for (const track of tracks) track.addEventListener("ended", onEnded);
+		navigator.mediaDevices?.addEventListener("devicechange", onDeviceChange);
+		return () => {
+			for (const track of tracks) track.removeEventListener("ended", onEnded);
+			navigator.mediaDevices?.removeEventListener("devicechange", onDeviceChange);
+		};
+	}, [phase, t, stopTracks, showStatus, listDevices]);
+
 	// A press outside the card closes it, as Cancel does.
 	useEffect(() => {
 		if (phase !== "preview") return;
@@ -251,17 +302,6 @@ function CameraControl(props: ComposerButtonProps) {
 		document.addEventListener("pointerdown", onPointer);
 		return () => document.removeEventListener("pointerdown", onPointer);
 	}, [phase, t, closeCard]);
-
-	const listDevices = async () => {
-		try {
-			const all = await navigator.mediaDevices.enumerateDevices();
-			const inputs = all.filter((device) => device.kind === "videoinput");
-			setDevices(inputs);
-			if (inputs.length > 0 && selected === undefined) setSelected(inputs[0]!.deviceId);
-		} catch {
-			setDevices([]);
-		}
-	};
 
 	const requestStream = async (deviceId?: string, switching = false): Promise<MediaStream | undefined> => {
 		try {
@@ -308,24 +348,33 @@ function CameraControl(props: ComposerButtonProps) {
 			writeStatus(key, { status: undefined });
 			return;
 		}
-		streamRef.current = stream;
+		assignStream(stream);
 		setPhase("preview");
 		showStatus("status", t("previewReady"));
 		void listDevices();
 	};
 
 	const switchDevice = async (deviceId: string) => {
+		const previous = selected;
 		if (deviceId === selected) return;
 		stopTracks();
 		setSelected(deviceId);
-		const stream = await requestStream(deviceId, true);
+		const stream = await requestStream(deviceId === "" ? undefined : deviceId, true);
 		if (stream === undefined) {
-			if (cancelRef.current || hiddenRef.current) setPhase("idle");
-			return; // A failure already announced; the card stays open on the previous stream state.
+			// Restore the previous device so the card stays open on a live stream.
+			const back = await requestStream(previous === "" ? undefined : previous);
+			if (back !== undefined) {
+				setSelected(previous);
+				assignStream(back);
+				setPhase("preview");
+			} else if (cancelRef.current || hiddenRef.current) {
+				setPhase("idle");
+			}
+			return; // The failure already announced.
 		}
-		streamRef.current = stream;
+		assignStream(stream);
 		setPhase("preview");
-		const label = devices.find((device) => device.deviceId === deviceId)?.label ?? t("browserDefault");
+		const label = devices.find((device) => device.deviceId === deviceId)?.label || t("browserDefault");
 		showStatus("status", t("deviceChanged", label));
 	};
 
@@ -364,9 +413,11 @@ function CameraControl(props: ComposerButtonProps) {
 			setCapturing(false);
 			return fail("captureFailed");
 		}
-		// Mirrored like the preview, so the saved photo matches what the person saw.
-		ctx.translate(width, 0);
-		ctx.scale(-1, 1);
+		if (mirrored) {
+			// Mirrored like the preview, so the saved photo matches what the person saw.
+			ctx.translate(width, 0);
+			ctx.scale(-1, 1);
+		}
 		ctx.drawImage(video, 0, 0, width, height);
 		stopTracks();
 		canvas.toBlob(
@@ -432,7 +483,7 @@ function CameraControl(props: ComposerButtonProps) {
 							aspectRatio: "4 / 3",
 							objectFit: "contain",
 							background: "black",
-							transform: "scaleX(-1)",
+							transform: mirrored ? "scaleX(-1)" : undefined,
 						}}
 						tabIndex={-1}
 					/>
@@ -447,6 +498,7 @@ function CameraControl(props: ComposerButtonProps) {
 									ref={selectRef}
 									value={selected ?? ""}
 								>
+									<option value="">{t("browserDefault")}</option>
 									{devices.map((device) => (
 										<option key={device.deviceId} value={device.deviceId}>
 											{device.label || t("browserDefault")}
@@ -491,9 +543,7 @@ function CameraControl(props: ComposerButtonProps) {
 function StatusLine(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const key = keyOf(props.where);
-	const { status, download, downloadUrl } = useStatus(key);
-	const downloadable =
-		status !== undefined && (status.text === t("attachUnavailable") || status.text === t("photoTooLarge"));
+	const { status, download, downloadUrl, downloadable } = useStatus(key);
 	return (
 		<div data-apizza-status="">
 			<output

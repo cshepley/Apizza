@@ -59,6 +59,6 @@ export const messages = apizzaPlugin.messages({
 		browserDefault: "Standard des Browsers",
 		deviceChanged: (label: string) => `Kamera gewechselt zu ${label}.`,
 		cameraDisconnected: "Die Kamera wurde getrennt. Prüfe die Kamera und versuche es erneut.",
-		retry: "Zum erneutem Versuch klicken.",
+		retry: "Zum erneuten Versuch klicken.",
 	},
 });

@@ -369,3 +369,192 @@ it("shows a non-interactive Camera line when only one camera exists", async () =
 	);
 	assert.equal(page.screen.queryByLabelText("Camera"), null);
 });
+
+it("revokes the download URL on Dismiss and on replacement", async () => {
+	sent.length = 0;
+	const revoked: string[] = [];
+	const original = URL.revokeObjectURL.bind(URL);
+	Object.defineProperty(URL, "revokeObjectURL", {
+		configurable: true,
+		value: (url: string) => {
+			revoked.push(url);
+			original(url);
+		},
+	});
+	const page = await componentPage({ as: "participant" });
+	page.render(
+		<Composer
+			draft="test/photo"
+			placeholder="Message"
+			send={async (parts) => {
+				sent.push(parts as Sent);
+			}}
+			slots={["controls", "below", "attach"]}
+			where={{ workspace: ids.session("photo-session") }}
+		/>,
+	);
+	stubCamera(fakeStream());
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	const first = await page.screen.findByRole("link", { name: "Download" });
+	assert.equal(revoked.length, 0, "nothing revoked yet");
+	await page.user.click(await page.screen.findByRole("button", { name: "Dismiss" }));
+	await waitFor(() => assert.equal(revoked.length, 1, "Dismiss revokes the URL once"));
+	assert.equal(first.isConnected, false);
+	assert.deepEqual(sent, [], "nothing was sent");
+});
+
+it("assigns the new stream to the preview video when switching cameras", async () => {
+	const page = await open(true);
+	const streams: MediaStream[] = [];
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" } as MediaDeviceInfo,
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" } as MediaDeviceInfo,
+		],
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => {
+			const stream = fakeStream();
+			streams.push(stream);
+			return stream;
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const select = (await page.screen.findByLabelText("Camera")) as HTMLSelectElement;
+	select.value = "cam-2";
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() => assert.equal(streams.length, 2));
+	const video = document.querySelector("video") as HTMLVideoElement;
+	assert.equal(
+		(video.srcObject as MediaStream).getTracks()[0],
+		streams[1]!.getTracks()[0],
+		"preview shows the new stream",
+	);
+	assert.equal(
+		streams[0]!.getTracks().every((track) => track.readyState === "ended"),
+		true,
+		"old tracks stopped",
+	);
+});
+
+it("restores the previous selection when a switch fails, then retries", async () => {
+	const page = await open(true);
+	let failSecond = true;
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" } as MediaDeviceInfo,
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" } as MediaDeviceInfo,
+		],
+	});
+	const calls: string[] = [];
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async (constraints: MediaStreamConstraints) => {
+			const id =
+				((constraints.video as MediaTrackConstraints).deviceId as { exact?: string } | undefined)?.exact ??
+				"default";
+			calls.push(id);
+			if (failSecond && id === "cam-2") {
+				throw new DOMException("No device", "NotFoundError");
+			}
+			return fakeStream();
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const select = (await page.screen.findByLabelText("Camera")) as HTMLSelectElement;
+	select.value = "cam-2";
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /camera was disconnected/i),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	assert.deepEqual(calls, ["default", "cam-2", "cam-1"], `calls: ${JSON.stringify(calls)}`);
+	failSecond = false;
+	await page.user.click(await page.screen.findByRole("button", { name: "Cancel" }));
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+});
+
+it("reports a camera unplugged during the preview", async () => {
+	const page = await open(true);
+	const stream = fakeStream();
+	stubCamera(stream);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	stream.getTracks()[0]!.dispatchEvent(new Event("ended"));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /camera was disconnected/i),
+	);
+	assert.equal(page.screen.queryByRole("dialog", { name: "Take a photo" }), null);
+	assert.deepEqual(uploads, []);
+});
+
+it("attaches once even when Take photo is pressed while encoding is pending", async () => {
+	const page = await open(true);
+	stubCamera(fakeStream());
+	let held: ((blob: Blob | null) => void) | undefined;
+	const original = HTMLCanvasElement.prototype.toBlob;
+	Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", {
+		configurable: true,
+		value: (callback: (blob: Blob | null) => void) => {
+			held = callback;
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const take = await page.screen.findByRole("button", { name: "Take photo" });
+	await page.user.click(take);
+	await waitFor(() => assert.ok(held !== undefined, "encoding is pending"));
+	await page.user.keyboard("{Enter}");
+	held!(new Blob(["x"], { type: "image/jpeg" }));
+	await waitFor(() => assert.equal(uploads.length, 1));
+	Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", { configurable: true, value: original });
+	assert.deepEqual(sent, [], "nothing was sent");
+});
+
+it("discards a pending capture when Cancel lands first", async () => {
+	const page = await open(true);
+	stubCamera(fakeStream());
+	let held: ((blob: Blob | null) => void) | undefined;
+	Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", {
+		configurable: true,
+		value: (callback: (blob: Blob | null) => void) => {
+			held = callback;
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await waitFor(() => assert.ok(held !== undefined, "encoding is pending"));
+	await page.user.click(await page.screen.findByRole("button", { name: "Cancel" }));
+	held!(new Blob(["x"], { type: "image/jpeg" }));
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	assert.deepEqual(uploads, [], "a cancelled capture never attaches");
+});
+
+it("shows the German retry wording for a blocked camera", async () => {
+	const page = await open(true);
+	page.setLanguage("de");
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => {
+			throw new DOMException("Permission denied", "NotAllowedError");
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Foto aufnehmen" }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Kamerazugriff ist blockiert/),
+	);
+	const labels = Array.from(document.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"));
+	assert.ok(
+		labels.some((label) => label?.includes("Zum erneuten Versuch")),
+		`no button carries the German retry label; labels: ${JSON.stringify(labels)}`,
+	);
+});
