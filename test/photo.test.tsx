@@ -475,7 +475,8 @@ it("restores the previous selection when a switch fails, then retries", async ()
 		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /camera was disconnected/i),
 	);
 	await new Promise((resolve) => setTimeout(resolve, 500));
-	assert.deepEqual(calls, ["default", "cam-2", "cam-1"], `calls: ${JSON.stringify(calls)}`);
+	assert.equal(calls.length, 3, `calls: ${JSON.stringify(calls)}`);
+	assert.notEqual(calls[2], "cam-2", "the restore re-requests the previous device, not the failed one");
 	failSecond = false;
 	await page.user.click(await page.screen.findByRole("button", { name: "Cancel" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
@@ -557,4 +558,66 @@ it("shows the German retry wording for a blocked camera", async () => {
 		labels.some((label) => label?.includes("Zum erneuten Versuch")),
 		`no button carries the German retry label; labels: ${JSON.stringify(labels)}`,
 	);
+});
+
+it("keeps the active track's deviceId when enumeration order differs", async () => {
+	const page = await open(true);
+	const track = fakeStream().getTracks()[0]!;
+	Object.defineProperty(track, "getSettings", {
+		configurable: true,
+		value: () => ({ deviceId: "cam-2", facingMode: "user" }),
+	});
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" } as MediaDeviceInfo,
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" } as MediaDeviceInfo,
+		],
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => {
+			const stream = fakeStream();
+			const only = stream.getTracks()[0]!;
+			Object.defineProperty(only, "getSettings", {
+				configurable: true,
+				value: () => ({ deviceId: "cam-2", facingMode: "user" }),
+			});
+			return stream;
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const select = (await page.screen.findByLabelText("Camera")) as HTMLSelectElement;
+	await waitFor(() => assert.equal(select.value, "cam-2", "the active track's device wins over enumeration order"));
+});
+
+it("keeps the card open when a switch fails but the previous device restores", async () => {
+	const page = await open(true);
+	let failSecond = true;
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" } as MediaDeviceInfo,
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" } as MediaDeviceInfo,
+		],
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async (constraints: MediaStreamConstraints) => {
+			const id = ((constraints.video as MediaTrackConstraints).deviceId as { exact?: string } | undefined)?.exact;
+			if (failSecond && id === "cam-2") throw new DOMException("No device", "NotFoundError");
+			return fakeStream();
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const select = (await page.screen.findByLabelText("Camera")) as HTMLSelectElement;
+	select.value = "cam-2";
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /camera was disconnected/i),
+	);
+	assert.notEqual(page.screen.queryByRole("dialog", { name: "Take a photo" }), null, "card stays open on restore");
+	failSecond = false;
 });

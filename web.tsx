@@ -113,6 +113,7 @@ function CameraControl(props: ComposerButtonProps) {
 	const selectRef = useRef<HTMLSelectElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const streamRef = useRef<MediaStream | undefined>(undefined);
+	const activeRef = useRef<string | undefined>(undefined);
 	const stoppedRef = useRef<WeakSet<MediaStream>>(new WeakSet());
 	const [mirrored, setMirrored] = useState(true);
 	const cancelRef = useRef(false);
@@ -130,11 +131,13 @@ function CameraControl(props: ComposerButtonProps) {
 			const all = await navigator.mediaDevices.enumerateDevices();
 			const inputs = all.filter((device) => device.kind === "videoinput");
 			setDevices(inputs);
-			if (inputs.length > 0 && selected === undefined) setSelected(inputs[0]!.deviceId);
+			if (inputs.length > 0 && !inputs.some((device) => device.deviceId === activeRef.current)) {
+				setSelected(inputs[0]!.deviceId);
+			}
 		} catch {
 			setDevices([]);
 		}
-	}, [selected]);
+	}, []);
 
 	const assignStream = useCallback((stream: MediaStream) => {
 		streamRef.current = stream;
@@ -145,6 +148,7 @@ function CameraControl(props: ComposerButtonProps) {
 		}
 		const settings = stream.getVideoTracks()[0]?.getSettings();
 		setMirrored(settings?.facingMode !== "environment");
+		activeRef.current = settings?.deviceId || undefined;
 		if (settings?.deviceId) setSelected(settings.deviceId);
 	}, []);
 
@@ -152,6 +156,7 @@ function CameraControl(props: ComposerButtonProps) {
 		if (streamRef.current !== undefined) stoppedRef.current.add(streamRef.current);
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
 		streamRef.current = undefined;
+		activeRef.current = undefined;
 		if (videoRef.current !== null && videoRef.current !== undefined) videoRef.current.srcObject = null;
 	}, []);
 
@@ -303,12 +308,14 @@ function CameraControl(props: ComposerButtonProps) {
 		return () => document.removeEventListener("pointerdown", onPointer);
 	}, [phase, t, closeCard]);
 
-	const requestStream = async (deviceId?: string, switching = false): Promise<MediaStream | undefined> => {
+	type Request = { readonly stream: MediaStream } | { readonly key: ErrorKey };
+	const requestStream = async (deviceId?: string, switching = false): Promise<Request | undefined> => {
 		try {
-			return await navigator.mediaDevices.getUserMedia({
+			const stream = await navigator.mediaDevices.getUserMedia({
 				video: deviceId === undefined ? { facingMode: "user" } : { deviceId: { exact: deviceId } },
 				audio: false,
 			});
+			return { stream };
 		} catch (caught) {
 			if (cancelRef.current || hiddenRef.current) return undefined;
 			const name = caught instanceof DOMException || caught instanceof Error ? caught.name : "";
@@ -316,8 +323,7 @@ function CameraControl(props: ComposerButtonProps) {
 				switching && (name === "NotFoundError" || name === "OverconstrainedError")
 					? "cameraDisconnected"
 					: errorKeyOf(caught);
-			fail(key);
-			return undefined;
+			return { key };
 		}
 	};
 
@@ -334,48 +340,55 @@ function CameraControl(props: ComposerButtonProps) {
 		setPhase("requesting");
 		setError(undefined);
 		showStatus("status", t("waitingPermission"));
-		const stream = await requestStream(selected);
-		if (stream === undefined) {
+		const result = await requestStream(selected);
+		if (result === undefined) {
 			if (cancelRef.current || hiddenRef.current) {
 				setPhase("idle");
 				writeStatus(key, { status: undefined });
 			}
 			return;
 		}
+		if ("key" in result) {
+			fail(result.key);
+			return;
+		}
 		if (cancelRef.current || hiddenRef.current) {
-			for (const track of stream.getTracks()) track.stop();
+			for (const track of result.stream.getTracks()) track.stop();
 			setPhase("idle");
 			writeStatus(key, { status: undefined });
 			return;
 		}
-		assignStream(stream);
+		assignStream(result.stream);
 		setPhase("preview");
 		showStatus("status", t("previewReady"));
 		void listDevices();
 	};
 
 	const switchDevice = async (deviceId: string) => {
-		const previous = selected;
+		const previous = activeRef.current;
 		if (deviceId === selected) return;
 		stopTracks();
 		setSelected(deviceId);
-		const stream = await requestStream(deviceId === "" ? undefined : deviceId, true);
-		if (stream === undefined) {
-			// Restore the previous device so the card stays open on a live stream.
-			const back = await requestStream(previous === "" ? undefined : previous);
-			if (back !== undefined) {
-				setSelected(previous);
-				assignStream(back);
-				setPhase("preview");
-			} else if (cancelRef.current || hiddenRef.current) {
-				setPhase("idle");
-			}
-			return; // The failure already announced.
+		const result = await requestStream(deviceId === "" ? undefined : deviceId, true);
+		if (result !== undefined && "stream" in result) {
+			assignStream(result.stream);
+			setPhase("preview");
+			const label = devices.find((device) => device.deviceId === deviceId)?.label || t("browserDefault");
+			showStatus("status", t("deviceChanged", label));
+			return;
 		}
-		assignStream(stream);
-		setPhase("preview");
-		const label = devices.find((device) => device.deviceId === deviceId)?.label || t("browserDefault");
-		showStatus("status", t("deviceChanged", label));
+		// The switch failed: restore the previous device first, keeping the card open on a live stream.
+		// Only if no stream can be restored does the card close, with the original failure announced.
+		const back = await requestStream(previous === undefined ? undefined : previous);
+		if (back !== undefined && "stream" in back) {
+			setSelected(previous);
+			assignStream(back.stream);
+			setPhase("preview");
+			if (result !== undefined && "key" in result) showStatus("alert", t(result.key));
+			return;
+		}
+		if (result !== undefined && "key" in result) fail(result.key);
+		if (cancelRef.current || hiddenRef.current) setPhase("idle");
 	};
 
 	const attach = (file: File) => {
@@ -389,7 +402,7 @@ function CameraControl(props: ComposerButtonProps) {
 		);
 		// dispatchEvent returns false when the handler called preventDefault(), i.e. the drop was taken.
 		if (handled) return fail("attachUnavailable", file);
-		writeStatus(key, { download: undefined, downloadUrl: undefined });
+		writeStatus(key, { download: undefined, downloadUrl: undefined, downloadable: false });
 		setCapturing(false);
 		setPhase("idle");
 		showStatus("status", t("photoAdded"));
