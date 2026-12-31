@@ -2,14 +2,14 @@
 
 **Take a webcam photo and attach it to a Pi Roam message—deliberately, privately, and without auto-send.**
 
-Apizza is a Pi Roam composer plugin for webcam still photos. The current iteration adds a camera control, an anchored preview, JPEG capture, and the host's standard file mention/chip. Video capture with audio is the next iteration.
+Apizza is a Pi Roam composer plugin for webcam still photos and short video with audio. It adds camera controls, anchored previews, JPEG and WebM/MP4 capture, and the host's standard file mention/chip.
 
 Repository: https://github.com/cshepley/Apizza
 
 ## Why Apizza?
 
 - **A deliberate click, not a surprise recording.** Nothing starts until you open the camera and choose **Take photo**.
-- **A normal Pi Roam attachment.** The photo becomes a standard file chip you can review, mention, download, and send with your message.
+- **A normal Pi Roam attachment.** Photos and videos become standard file chips you can review, mention, download, and send with your message.
 - **Privacy by default.** Photo capture requests video only. It does not capture your screen, record audio, send automatically, or run AI/vision conversion.
 - **Clear recovery.** Permission, camera, capture, and attachment errors stay visible with **Dismiss**; an attachment fallback offers **Download**.
 
@@ -25,10 +25,10 @@ Repository: https://github.com/cshepley/Apizza
 From the Pi Roam **Plugins** page, choose **Add plugin** and paste the source, or run the CLI:
 
 ```sh
-# Current photo review branch
-pi-roam plugin install 'git:github.com/cshepley/Apizza@feat/apizza-photo'
+# Current video review branch
+pi-roam plugin install 'git:github.com/cshepley/Apizza@feat/apizza-video'
 
-# After the photo iteration is merged, install the main branch instead
+# After the video iteration is merged, install the main branch instead
 pi-roam plugin install 'git:github.com/cshepley/Apizza@main'
 ```
 
@@ -48,7 +48,9 @@ The repository is public. External pull requests are not accepted at this time; 
 4. Frame the shot and click **Take photo**.
 5. Review the resulting file chip in your draft, then send the message when you are ready.
 
-The camera stops when you capture, cancel, close the preview, hide the tab, or leave the composer. Apizza never sends the message for you.
+For video, click **Record a short video (up to 30 seconds)**, then **Start recording**. Use **Stop recording** or let the 30-second cap stop it automatically. Clips shorter than two seconds are discarded. In review, use **Play preview/Pause preview**, then choose **Attach video**, **Retake**, or **Discard**. Audio plays only after you choose Play preview.
+
+The camera and microphone stop when you capture, cancel, close the preview, hide the tab, or leave the composer. Apizza never sends the message for you.
 
 If the conversation cannot accept an attachment, Apizza keeps the photo available through a **Download** link instead.
 
@@ -62,7 +64,7 @@ Browser tabs—including narrow desktop windows and mobile browser tabs—keep t
 
 ## Privacy and participant access
 
-- Photo capture uses a video-only media stream; still photos do not record audio.
+- Photo capture uses a video-only media stream; still photos do not record audio. Video capture uses one video+audio stream with echo cancellation and noise suppression where supported.
 - Captured files use Pi Roam's standard file mention/chip and Files UI. Access follows the existing Pi Roam roles; Apizza does not create a separate permission model.
 - Uploads land on the conversation's machine. Cross-machine mentions retain the host's machine/path and location requirements; Apizza does not add a separate cross-machine upload path.
 - No dictation, wake word, Hex integration, AI/vision conversion, Markdown generation, or other post-capture processing is included.
@@ -77,6 +79,9 @@ Browser tabs—including narrow desktop windows and mobile browser tabs—keep t
 | Secure-connection error | Open Pi Roam over HTTPS or localhost. |
 | The tab was hidden | Reopen the preview and capture again; a hidden visible tab cancels by design. |
 | The conversation cannot attach files | Use the **Download** link and attach the file through another Pi Roam path. |
+| Recording is unsupported | Try a current Chrome/Chromium browser; still photo capture remains available. |
+| The clip was too short | Record for at least two seconds before choosing Stop recording. |
+| The clip is too large | Use **Download** for the clip and attach it through another Pi Roam path. |
 
 ## Development
 
@@ -92,8 +97,7 @@ npm run test:page
 
 ## Roadmap
 
-- **Current:** webcam still photo capture and standard attachment.
-- **Next:** short video with audio, a 30-second cap, and a review step before attachment.
+- **Current:** webcam still photos and short video with audio, standard attachment, and review before sending.
 - **Final validation:** additional devices, participant-access checks, accessibility evidence, and user testing.
 
 ## License

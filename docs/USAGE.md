@@ -1,6 +1,6 @@
 # Apizza usage guide
 
-Apizza adds a webcam photo control to the Pi Roam message composer. It is designed for a deliberate photo, not a background recording or an automatic message.
+Apizza adds webcam photo and short-video controls to the Pi Roam message composer. It is designed for deliberate captures, not background recording or automatic messages.
 
 ## What the current iteration does
 
@@ -10,15 +10,17 @@ Apizza adds a webcam photo control to the Pi Roam message composer. It is design
 - Attaches the photo through Pi Roam's standard file mention/chip.
 - Leaves the message in your draft for review; Apizza never sends it for you.
 - Stops camera tracks when you capture, cancel, close the preview, hide the tab, or leave the composer.
-
-Short video with audio is planned for the next iteration. It is not part of the current photo release.
+- Records short video with audio using MediaRecorder, with a 30-second automatic cap and a two-second minimum.
+- Offers paused review with **Play preview/Pause preview**, then **Attach video**, **Retake**, or **Discard**. Audio starts only after you choose Play preview.
+- Attaches WebM or MP4 through the same standard file mention/chip path as photos.
 
 ## Keyboard and accessibility
 
 - Open the camera with the **Take a photo** button.
 - When the preview opens, focus moves to **Take photo**.
 - **Tab** and **Shift+Tab** cycle through the preview controls.
-- **Escape** closes the preview and returns focus to the camera button.
+- **Escape** closes the preview and returns focus to the originating camera or video button.
+- For video, **Start recording** becomes **Stop recording**. Review focuses **Attach video**; Tab order is Play preview → Attach video → Retake → Discard.
 - Status messages use one below-slot live region. Errors use an assertive alert with a **Dismiss** button.
 - If attachment is unavailable, the **Download** link provides a fallback.
 
@@ -30,7 +32,7 @@ The detection rule uses Pi Roam's public host-bridge registries plus narrow/coar
 
 ## Privacy and files
 
-- Photo capture requests video only; it does not record audio.
+- Photo capture requests video only; it does not record audio. Video capture requests one video+audio stream with echo cancellation and noise suppression where supported.
 - Apizza does not capture your screen or send a photo automatically.
 - Captured files use Pi Roam's standard file mention/chip and Files UI. Existing Pi Roam roles determine participant access.
 - Uploads land on the conversation's machine. Cross-machine mentions retain the host's machine/path and location requirements; Apizza does not add a separate upload or permission path.
@@ -56,7 +58,11 @@ A visible tab hidden during preview cancels and discards the capture by design. 
 
 ### The conversation cannot attach files
 
-Apizza offers a **Download** link for the captured photo. Use that file through another Pi Roam attachment path if the conversation does not accept files.
+Apizza offers a **Download** link for the captured photo or video. Use that file through another Pi Roam attachment path if the conversation does not accept files.
+
+### Video recording is unsupported or the clip is invalid
+
+Try a current Chrome/Chromium browser. Clips shorter than two seconds are discarded with instructions to record longer. Clips over the size ceiling offer **Download**. Recorder, empty-clip, and attachment errors remain visible with **Dismiss**.
 
 ## Development and validation
 

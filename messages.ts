@@ -1,5 +1,5 @@
-// The plugin's texts people read: the Camera control's labels, preview, status and errors. All user-facing strings live
-// here, in English and German; components contain no hard-coded text.
+// The plugin's texts people read: the Camera and Video controls' labels, previews, status and errors. All
+// user-facing strings live here, in English and German; components contain no hard-coded text.
 
 import { apizzaPlugin } from "./plugin.ts";
 
@@ -30,7 +30,49 @@ export const messages = apizzaPlugin.messages({
 		browserDefault: "Browser default",
 		deviceChanged: (label: string) => `Camera changed to ${label}.`,
 		cameraDisconnected: "The camera was disconnected. Check your camera, then try again.",
+		videoDisconnected: "The camera was disconnected. Try again.",
 		retry: "Click to try again.",
+		video: "Record a short video (up to 30 seconds)",
+		videoDialog: "Record a short video",
+		cancelVideoRequest: "Cancel camera and microphone request",
+		videoPreviewNotice: "Camera and microphone are on while this preview is open.",
+		waitingVideoPermission: "Waiting for camera and microphone permission…",
+		videoPreviewReady: "Camera and microphone are on. Frame your shot, then click Start recording.",
+		startRecording: "Start recording",
+		stopRecording: "Stop recording",
+		recording:
+			"Recording video with audio. Up to 30 seconds (minimum 2 seconds). Activate Stop recording or press Escape to discard.",
+		recording10Left: "10 seconds left.",
+		recordingLimit: "Recording stopped at the 30-second limit.",
+		finishing: "Finishing the recording…",
+		reviewReady: "Recording stopped. Review the clip, then choose Attach video, Retake, or Discard.",
+		attachVideo: "Attach video",
+		retake: "Retake",
+		discard: "Discard",
+		playPreview: "Play preview",
+		pausePreview: "Pause preview",
+		addingVideo: "Adding video…",
+		videoAdded: "Video added to your message. Review it and send when you're ready.",
+		videoDiscarded: "Video discarded.",
+		tooShort: "That clip was too short to attach. Record for at least 2 seconds, then click Stop recording.",
+		videoUnsupported: "Video recording isn't supported in this browser.",
+		recorderFailed: "Couldn't record the video. Try again.",
+		emptyClip: "No video was captured. Try again.",
+		videoTooLarge: "The video is too large to attach.",
+		videoInsecure:
+			"Video recording needs a secure connection (HTTPS or localhost). Open Pi Roam there and try again.",
+		cameraBlockedVideo:
+			"Camera access is blocked. Allow camera access for this site in your browser settings, then try again.",
+		micBlocked:
+			"Microphone access is blocked. Allow microphone access for this site in your browser settings, then try again.",
+		bothBlocked:
+			"Camera or microphone access is blocked. Allow camera and microphone access for this site in your browser settings, then try again.",
+		videoBusy: "The camera or microphone is busy or unavailable. Close other apps using them, then try again.",
+		noDevice: "No camera or microphone was found. Connect both and try again.",
+		micLabel: "Microphone",
+		micChanged: (label: string) => `Microphone changed to ${label}.`,
+		closeCameraFirst: "Close the camera preview before recording a video.",
+		closeVideoFirst: "Close the video preview before taking a photo.",
 	},
 	de: {
 		camera: "Foto aufnehmen",
@@ -59,6 +101,51 @@ export const messages = apizzaPlugin.messages({
 		browserDefault: "Standard des Browsers",
 		deviceChanged: (label: string) => `Kamera gewechselt zu ${label}.`,
 		cameraDisconnected: "Die Kamera wurde getrennt. Prüfe die Kamera und versuche es erneut.",
+		videoDisconnected: "Die Kamera wurde getrennt. Versuche es erneut.",
 		retry: "Zum erneuten Versuch klicken.",
+		video: "Kurzes Video aufnehmen (bis zu 30 Sekunden)",
+		videoDialog: "Kurzes Video aufnehmen",
+		cancelVideoRequest: "Kamera- und Mikrofonanfrage abbrechen",
+		videoPreviewNotice: "Kamera und Mikrofon sind an, solange diese Vorschau geöffnet ist.",
+		waitingVideoPermission: "Warte auf die Kamera- und Mikrofonerlaubnis…",
+		videoPreviewReady: "Kamera und Mikrofon sind an. Rahme deine Szene ein und klicke auf „Aufnahme starten“.",
+		startRecording: "Aufnahme starten",
+		stopRecording: "Aufnahme stoppen",
+		recording:
+			"Video mit Audio wird aufgenommen. Bis zu 30 Sekunden (mindestens 2 Sekunden). Klicke auf „Aufnahme stoppen“ oder drücke Escape zum Verwerfen.",
+		recording10Left: "Noch 10 Sekunden.",
+		recordingLimit: "Aufnahme am 30-Sekunden-Limit gestoppt.",
+		finishing: "Aufnahme wird fertiggestellt…",
+		reviewReady:
+			"Aufnahme gestoppt. Prüfe die Aufnahme und wähle „Video anhängen“, „Erneut aufnehmen“ oder „Verwerfen“.",
+		attachVideo: "Video anhängen",
+		retake: "Erneut aufnehmen",
+		discard: "Verwerfen",
+		playPreview: "Vorschau abspielen",
+		pausePreview: "Vorschau pausieren",
+		addingVideo: "Video wird hinzugefügt…",
+		videoAdded: "Video zu deiner Nachricht hinzugefügt. Prüfe es und sende es, wenn du bereit bist.",
+		videoDiscarded: "Video verworfen.",
+		tooShort:
+			"Diese Aufnahme war zu kurz zum Anhängen. Nimm mindestens 2 Sekunden auf und klicke dann auf „Aufnahme stoppen“.",
+		videoUnsupported: "Die Videoaufnahme wird in diesem Browser nicht unterstützt.",
+		recorderFailed: "Das Video konnte nicht aufgenommen werden. Versuche es erneut.",
+		emptyClip: "Es wurde kein Video aufgenommen. Versuche es erneut.",
+		videoTooLarge: "Das Video ist zu groß zum Anhängen.",
+		videoInsecure:
+			"Die Videoaufnahme benötigt eine sichere Verbindung (HTTPS oder localhost). Öffne Pi Roam dort und versuche es erneut.",
+		cameraBlockedVideo:
+			"Der Kamerazugriff ist blockiert. Erlaube den Kamerazugriff für diese Seite in den Browsereinstellungen und versuche es erneut.",
+		micBlocked:
+			"Der Mikrofonzugriff ist blockiert. Erlaube den Mikrofonzugriff für diese Seite in den Browsereinstellungen und versuche es erneut.",
+		bothBlocked:
+			"Der Kamera- oder Mikrofonzugriff ist blockiert. Erlaube Kamera- und Mikrofonzugriff für diese Seite in den Browsereinstellungen und versuche es erneut.",
+		videoBusy:
+			"Die Kamera oder das Mikrofon ist belegt oder nicht verfügbar. Schließe andere Apps, die sie verwenden, und versuche es erneut.",
+		noDevice: "Keine Kamera oder kein Mikrofon gefunden. Verbinde beides und versuche es erneut.",
+		micLabel: "Mikrofon",
+		micChanged: (label: string) => `Mikrofon gewechselt zu ${label}.`,
+		closeCameraFirst: "Schließe die Kamera-Vorschau, bevor du ein Video aufnimmst.",
+		closeVideoFirst: "Schließe die Video-Vorschau, bevor du ein Foto aufnimmst.",
 	},
 });
