@@ -2,4 +2,4 @@
 
 ### Added
 
-- First version.
+- Iteration 1: webcam photo capture and standard composer attachment.

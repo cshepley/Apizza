@@ -1,10 +1,10 @@
 # Apizza
 
-Voice dictation and webcam image capture for Pi Roam.
+Webcam photo and short video capture for Pi Roam.
 
 Repository: https://github.com/cshepley/Apizza
 
-This repository starts with Pi Roam's plugin scaffold. Voice dictation and webcam capture are planned features; the included counter example is only a starting point.
+Apizza adds camera controls to the Pi Roam composer for still photos and short video with audio. Iteration 1 implements webcam photo capture and standard attachment; video capture is the next iteration. Captured files use the host's standard file mentions and are available to session participants through the Files UI.
 
 ## Develop
 

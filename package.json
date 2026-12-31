@@ -1,7 +1,7 @@
 {
 	"name": "cshepley-apizza",
 	"version": "0.1.0",
-	"description": "Voice dictation and webcam image capture for Pi Roam",
+	"description": "Webcam photo and short video capture for Pi Roam",
 	"keywords": [
 		"pi-roam-plugin"
 	],
