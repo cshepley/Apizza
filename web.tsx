@@ -207,7 +207,7 @@ function CameraControl(props: ComposerButtonProps) {
 			tokenRef.current += 1;
 			if (successTimer.current !== undefined) window.clearTimeout(successTimer.current);
 			stopTracks();
-			writeStatus(key, { status: undefined, download: undefined, downloadUrl: undefined });
+			writeStatus(key, { status: undefined, download: undefined, downloadUrl: undefined, downloadable: false });
 		},
 		[key, stopTracks],
 	);
@@ -334,7 +334,7 @@ function CameraControl(props: ComposerButtonProps) {
 			return;
 		}
 		// A new capture revokes any earlier download.
-		writeStatus(key, { download: undefined, downloadUrl: undefined });
+		writeStatus(key, { download: undefined, downloadUrl: undefined, downloadable: false });
 		cancelRef.current = false;
 		hiddenRef.current = false;
 		setPhase("requesting");
@@ -387,6 +387,10 @@ function CameraControl(props: ComposerButtonProps) {
 			if (result !== undefined && "key" in result) showStatus("alert", t(result.key));
 			return;
 		}
+		// Both the new and the previous device failed: forget the dead selection so a reopen
+		// starts from the System default instead of re-requesting a dead device.
+		setSelected(undefined);
+		activeRef.current = undefined;
 		if (result !== undefined && "key" in result) fail(result.key);
 		if (cancelRef.current || hiddenRef.current) setPhase("idle");
 	};

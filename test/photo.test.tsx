@@ -621,3 +621,136 @@ it("keeps the card open when a switch fails but the previous device restores", a
 	assert.notEqual(page.screen.queryByRole("dialog", { name: "Take a photo" }), null, "card stays open on restore");
 	failSecond = false;
 });
+
+it("forgets a dead device when both switch requests fail, and reopens on the default", async () => {
+	const page = await open(true);
+	const calls: string[] = [];
+	Object.defineProperty(navigator.mediaDevices, "enumerateDevices", {
+		configurable: true,
+		value: async () => [
+			{ kind: "videoinput", deviceId: "cam-1", label: "Front cam", groupId: "" } as MediaDeviceInfo,
+			{ kind: "videoinput", deviceId: "cam-2", label: "Desk cam", groupId: "" } as MediaDeviceInfo,
+		],
+	});
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async (constraints: MediaStreamConstraints) => {
+			const id =
+				((constraints.video as MediaTrackConstraints).deviceId as { exact?: string } | undefined)?.exact ??
+				"default";
+			calls.push(id);
+			if (id !== "default") throw new DOMException("No device", "NotFoundError");
+			return fakeStream();
+		},
+	});
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	const select = (await page.screen.findByLabelText("Camera")) as HTMLSelectElement;
+	select.value = "cam-2";
+	select.dispatchEvent(new Event("change", { bubbles: true }));
+	await waitFor(() =>
+		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /camera was disconnected/i),
+	);
+	// The failed switch and the failed restore both asked for a dead device; reopening must use the default.
+	assert.deepEqual(calls.slice(0, 2), ["default", "cam-2"], `calls: ${JSON.stringify(calls)}`);
+	assert.equal(calls.length, 3, "the restore was attempted once");
+	await page.user.click(await page.screen.findByRole("button", { name: /Click to try again/ }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	assert.equal(calls.at(-1), "default", "reopening asks for the System default, not a dead device");
+});
+
+it("revokes a fallback URL when a second capture replaces it", async () => {
+	const revoked: string[] = [];
+	const original = URL.revokeObjectURL.bind(URL);
+	Object.defineProperty(URL, "revokeObjectURL", {
+		configurable: true,
+		value: (url: string) => {
+			revoked.push(url);
+			original(url);
+		},
+	});
+	const page = await componentPage({ as: "participant" });
+	page.render(
+		<Composer
+			draft="test/photo"
+			placeholder="Message"
+			send={async () => {}}
+			slots={["controls", "below", "attach"]}
+			where={{ workspace: ids.session("photo-session") }}
+		/>,
+	);
+	stubCamera(fakeStream());
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	const first = (await page.screen.findByRole("link", { name: "Download" })) as HTMLAnchorElement;
+	const firstHref = first.getAttribute("href");
+	await page.user.click(await page.screen.findByRole("button", { name: /Click to try again/ }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await waitFor(() => assert.equal(revoked.length, 1, "replacement revokes the first URL once"));
+	const second = (await page.screen.findByRole("link", { name: "Download" })) as HTMLAnchorElement;
+	assert.notEqual(second.getAttribute("href"), firstHref);
+});
+
+it("revokes a fallback URL when a later capture attaches successfully", async () => {
+	const revoked: string[] = [];
+	const original = URL.revokeObjectURL.bind(URL);
+	Object.defineProperty(URL, "revokeObjectURL", {
+		configurable: true,
+		value: (url: string) => {
+			revoked.push(url);
+			original(url);
+		},
+	});
+	const page = await componentPage({ as: "participant" });
+	page.render(
+		<Composer
+			draft="test/photo"
+			placeholder="Message"
+			send={async () => {}}
+			slots={["controls", "below", "attach"]}
+			where={{ workspace: ids.session("photo-session") }}
+		/>,
+	);
+	stubCamera(fakeStream());
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.screen.findByRole("link", { name: "Download" });
+	page.render(<Harness session={true} />);
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await waitFor(() => assert.equal(revoked.length, 1, "success clears the earlier fallback URL"));
+	assert.equal(page.screen.queryByRole("link", { name: "Download" }), null);
+});
+
+it("revokes the download URL on unmount", async () => {
+	const revoked: string[] = [];
+	const original = URL.revokeObjectURL.bind(URL);
+	Object.defineProperty(URL, "revokeObjectURL", {
+		configurable: true,
+		value: (url: string) => {
+			revoked.push(url);
+			original(url);
+		},
+	});
+	const page = await componentPage({ as: "participant" });
+	page.render(
+		<Composer
+			draft="test/photo"
+			placeholder="Message"
+			send={async () => {}}
+			slots={["controls", "below", "attach"]}
+			where={{ workspace: ids.session("photo-session") }}
+		/>,
+	);
+	stubCamera(fakeStream());
+	await page.user.click(await page.screen.findByRole("button", { name: "Take a photo" }));
+	await page.screen.findByRole("dialog", { name: "Take a photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.screen.findByRole("link", { name: "Download" });
+	page.render(null);
+	await waitFor(() => assert.equal(revoked.length, 1, "unmount revokes the URL once"));
+});
