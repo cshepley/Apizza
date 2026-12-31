@@ -723,7 +723,7 @@ it("revokes a fallback URL when a later capture attaches successfully", async ()
 	await page.screen.findByRole("dialog", { name: "Take a photo" });
 	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await waitFor(() => assert.equal(revoked.length, 1, "success clears the earlier fallback URL"));
-	assert.equal(page.screen.queryByRole("link", { name: "Download" }), null);
+	await waitFor(() => assert.equal(page.screen.queryByRole("link", { name: "Download" }), null));
 });
 
 it("revokes the download URL on unmount", async () => {

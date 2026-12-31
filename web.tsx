@@ -3,11 +3,9 @@
 // standard attachment path. Nothing is sent or submitted. Iteration 1 is photo only; video comes later.
 // Status lives in the composer's below slot, scoped per composer, as exactly one live region.
 
-import { CameraIcon } from "@earendil-works/elanor-icons-react/camera";
-import { ErrorIcon } from "@earendil-works/elanor-icons-react/error";
 import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { useMessages } from "@earendil-works/pi-roam/v1/web";
+import { ErrorIcon, ImageIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { messages } from "./messages.ts";
@@ -550,7 +548,7 @@ function CameraControl(props: ComposerButtonProps) {
 				onClick={onButton}
 				ref={buttonRef}
 			>
-				{phase === "error" ? <ErrorIcon aria-hidden="true" /> : <CameraIcon />}
+				{phase === "error" ? <ErrorIcon aria-hidden="true" /> : <ImageIcon />}
 			</IconButton>
 		</span>
 	);
