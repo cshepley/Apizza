@@ -4,7 +4,7 @@
 
 Apizza is a Pi Roam composer plugin for webcam still photos and short video with audio. It adds one composer button and a compact shared Camera modal with three icon controls for snapshots, recording, and discard, plus a contextual Attach button in review. Captures use the host's standard file mention/chip.
 
-**Client support:** Apizza is currently for the **browser client**. Mobile and desktop clients already provide this capability through their own clients.
+**Client support:** Apizza is currently intended for **browser tabs**. Mobile and desktop apps already provide photo and video capture in their own apps.
 
 Repository: https://github.com/cshepley/Apizza
 
@@ -61,7 +61,7 @@ See [the usage guide](docs/USAGE.md) for keyboard controls, mobile behavior, pri
 
 Apizza hides its camera control and status in detected mobile app shells so the app's built-in Photos picker remains the capture path. Detection uses Pi Roam's public host-bridge registries plus narrow/coarse and installed-standalone signals.
 
-Browser tabs—including narrow desktop windows and mobile browser tabs—keep the control and the normal permission errors. A native desktop app with a coarse pointer or a narrow window is also hidden by the native-app phone-form rule; this is a known iteration-1 limitation.
+Browser tabs—including narrow desktop windows and mobile browser tabs—keep the control and the normal permission errors. Current detection also hides native desktop app shells at narrow/coarse phone form. A wide, non-touch native desktop app shell can still show the control because it is not yet distinguished from the browser client; this is a known limitation until desktop apps hide plugin capture controls or detection is extended.
 
 ## Privacy and participant access
 
