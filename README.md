@@ -4,6 +4,8 @@
 
 Apizza is a Pi Roam composer plugin for webcam still photos and short video with audio. It adds one composer button and a compact shared Camera modal with three icon controls for snapshots, recording, and discard, plus a contextual Attach button in review. Captures use the host's standard file mention/chip.
 
+**Client support:** Apizza is currently for the **browser client**. Mobile and desktop clients already provide this capability through their own clients.
+
 Repository: https://github.com/cshepley/Apizza
 
 ## Why Apizza?
