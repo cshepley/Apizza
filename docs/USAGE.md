@@ -26,9 +26,9 @@ Apizza adds webcam photo and short-video controls to the Pi Roam message compose
 
 ## Mobile apps and browsers
 
-Detected mobile app shells hide Apizza so the app's built-in Photos picker can be used instead. Browser tabs keep the camera control, including narrow desktop windows and mobile browser tabs.
+Apizza is intended for browser tabs. Detected mobile app shells hide Apizza so the app's built-in Photos picker can be used instead. Browser tabs keep the camera control, including narrow desktop windows and mobile browser tabs.
 
-The detection rule uses Pi Roam's public host-bridge registries plus narrow/coarse and installed-standalone signals. A native desktop app with a coarse pointer or a narrow window is also hidden; this is a known limitation of the current iteration.
+The detection rule uses Pi Roam's public host-bridge registries plus narrow/coarse and installed-standalone signals. Current detection also hides native desktop app shells at narrow/coarse phone form. A wide, non-touch native desktop app shell can still show the control because it is not yet distinguished from the browser client; this is a known limitation until desktop apps hide plugin capture controls or detection is extended.
 
 ## Privacy and files
 
