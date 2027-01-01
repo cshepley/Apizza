@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Fixed
+
+- Preserve the camera's raw orientation in saved photos and recordings; keep the selfie-style mirror only in the live preview.
+
 ## [0.1.0]
 
 ### Added

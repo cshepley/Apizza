@@ -109,7 +109,7 @@ function probeMimeType(): string | undefined {
 	return MIME_CANDIDATES.find((candidate) => MediaRecorder.isTypeSupported(candidate));
 }
 
-/** Capture a small raw live frame for the review poster; the review's existing CSS mirror applies to it too. */
+/** Capture a small raw live frame for the review poster, matching the unmirrored recording and attached file. */
 function capturePoster(video: HTMLVideoElement | null): string | undefined {
 	if (video === null || video.videoWidth === 0 || video.videoHeight === 0) return undefined;
 	try {
@@ -853,10 +853,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			setCapturing(false);
 			return fail("captureFailed");
 		}
-		if (mirrored) {
-			ctx.translate(width, 0);
-			ctx.scale(-1, 1);
-		}
+		// The live preview may use a selfie-style mirror, but the saved JPEG
+		// must preserve the camera's raw horizontal orientation.
 		ctx.drawImage(video, 0, 0, width, height);
 		canvas.toBlob(
 			(blob) => {
@@ -1526,7 +1524,6 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 									objectFit: "cover",
 									background: "black",
 									borderRadius: "0.5rem",
-									transform: mirrored ? "scaleX(-1)" : undefined,
 								}}
 								tabIndex={-1}
 							/>
