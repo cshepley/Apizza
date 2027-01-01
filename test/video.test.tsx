@@ -90,6 +90,9 @@ it("plays, pauses, and resets the review toggle on ended", async () => {
 	await openLiveModal(page);
 	await recordClip(page, advance);
 	const video = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
+	Object.defineProperty(video, "duration", { configurable: true, get: () => Number.POSITIVE_INFINITY });
+	video.dispatchEvent(new Event("loadedmetadata"));
+	assert.equal(video.currentTime, 0.01);
 	let playing = false;
 	Object.defineProperty(video, "paused", { configurable: true, get: () => !playing });
 	Object.defineProperty(video, "play", {
@@ -109,7 +112,9 @@ it("plays, pauses, and resets the review toggle on ended", async () => {
 	});
 	await page.user.click(await page.screen.findByRole("button", { name: "Play preview" }));
 	await page.screen.findByRole("button", { name: "Pause preview" });
+	video.currentTime = 2;
 	video.dispatchEvent(new Event("ended"));
+	assert.equal(video.currentTime, 0);
 	await page.screen.findByRole("button", { name: "Play preview" });
 	assert.equal(playing, false);
 	await page.user.click(await page.screen.findByRole("button", { name: "Play preview" }));
@@ -118,7 +123,7 @@ it("plays, pauses, and resets the review toggle on ended", async () => {
 });
 
 it("keeps snapshots usable when microphone permission is denied", async () => {
-	const page = await openModal();
+	const page = await openModal({ devices: true });
 	await openLiveModal(page);
 	const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
 	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
@@ -136,6 +141,9 @@ it("keeps snapshots usable when microphone permission is denied", async () => {
 	await waitFor(() =>
 		assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Microphone access is blocked/),
 	);
+	assert.ok(document.querySelector("[data-preview-error]"));
+	assert.equal(document.querySelector("[data-device-controls]"), null);
+	assert.equal(page.screen.queryByRole("button", { name: "Dismiss" }), null);
 	assert.ok(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.screen.findByRole("button", { name: "Attach photo" });
@@ -145,6 +153,16 @@ it("returns to live preview after Retake or Discard video and revokes the clip U
 	const page = await openModal();
 	const advance = mockNow();
 	const revoked: string[] = [];
+	const created: string[] = [];
+	const originalCreate = URL.createObjectURL.bind(URL);
+	Object.defineProperty(URL, "createObjectURL", {
+		configurable: true,
+		value: (blob: Blob) => {
+			const url = originalCreate(blob);
+			created.push(url);
+			return url;
+		},
+	});
 	const originalRevoke = URL.revokeObjectURL.bind(URL);
 	Object.defineProperty(URL, "revokeObjectURL", {
 		configurable: true,
@@ -155,7 +173,7 @@ it("returns to live preview after Retake or Discard video and revokes the clip U
 	});
 	await openLiveModal(page);
 	await recordClip(page, advance);
-	const firstUrl = (document.querySelector('[role="dialog"] video') as HTMLVideoElement).src;
+	const firstUrl = created.at(-1)!;
 	await page.user.click(await page.screen.findByRole("button", { name: "Retake video" }));
 	await page.screen.findByRole("button", { name: "Start recording" });
 	assert.equal(revoked.includes(firstUrl), true);
@@ -164,6 +182,7 @@ it("returns to live preview after Retake or Discard video and revokes the clip U
 	await page.screen.findByRole("button", { name: "Take photo" });
 	assert.equal(uploads.length, 0);
 	Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: originalRevoke });
+	Object.defineProperty(URL, "createObjectURL", { configurable: true, value: originalCreate });
 });
 
 it("leaves snapshot capture available when video recording is unsupported", async () => {
@@ -172,6 +191,8 @@ it("leaves snapshot capture available when video recording is unsupported", asyn
 	Object.defineProperty(globalThis, "MediaRecorder", { configurable: true, value: undefined });
 	await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
 	await waitFor(() => assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /isn't supported/));
+	assert.ok(document.querySelector("[data-preview-error]"));
+	assert.equal(page.screen.queryByRole("button", { name: "Dismiss" }), null);
 	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
 	await page.screen.findByRole("button", { name: "Attach photo" });
 });

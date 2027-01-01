@@ -5,3 +5,4 @@
 - Iteration 1: webcam photo capture and standard composer attachment.
 - Hide the camera control only in detected mobile app shells; browser tabs remain available.
 - Add short video with audio, a 30-second cap, review playback, and explicit attach/retake/discard controls.
+- Use a compact three-icon modal with styled device controls, visible first-frame review, and concise inline errors; review uses a local blob with a Pi Roam CSP permission and no server-side media storage.

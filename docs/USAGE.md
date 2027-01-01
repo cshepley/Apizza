@@ -12,7 +12,7 @@ Apizza adds webcam photo and short-video controls to the Pi Roam message compose
 - Keeps the camera live during snapshot review for retake; Attach photo, Close, tab hide, unmount, or session change stops it.
 - Captures and retakes snapshots from the same live stream; **Discard photo** returns to live preview with focus on **Take photo**.
 - On the first **Start recording**, requests audio only and merges it into the existing video stream. Recording stops on a second click or the 30-second cap, with a two-second minimum.
-- Offers paused review with a **Play preview/Pause preview** overlay. In review, the center blue check is **Attach video**, the left camera is **Retake video**, and the right trash is **Discard video**. Audio starts only after Play preview. Retake focuses **Start recording**; Discard focuses **Take photo**.
+- Offers paused review with a visible first frame and a **Play preview/Pause preview** overlay. In review, the center blue check is **Attach video**, the left camera is **Retake video**, and the right trash is **Discard video**. Audio starts only after Play preview and resets when the clip ends. Retake focuses **Start recording**; Discard focuses **Take photo**.
 - Attaches WebM or MP4 through the same standard file mention/chip path as photos.
 
 ## Keyboard and accessibility
@@ -21,7 +21,7 @@ Apizza adds webcam photo and short-video controls to the Pi Roam message compose
 - **Tab** and **Shift+Tab** cycle through the modal controls; the background is inert while the modal is open.
 - **Escape** discards unattached media, closes the modal, and returns focus to the composer button. Photo and video reviews use their own discard announcements.
 - For video, **Start recording** becomes **Stop recording**. Review focuses **Attach video**; the footer order is Retake video → Attach video → Discard video, with a separate Play/Pause overlay. Retake and Discard return to live preview with different focus targets.
-- Status messages use one live region, which moves inside the modal while it is open and returns to the below slot on close. Its text is visually hidden inside the modal. Errors use a compact panel and an assertive alert with **Dismiss**; **Download** is keyboard reachable.
+- Status messages use one live region, which moves inside the modal while it is open and returns to the below slot on close. Its text is visually hidden inside the modal. Errors use a compact panel and an assertive alert; **Download** is keyboard reachable. The modal has no visible **Dismiss** control; the below-slot status retains it when the modal is closed.
 - If attachment is unavailable, the **Download** link provides a fallback.
 
 ## Mobile apps and browsers
@@ -34,6 +34,7 @@ The detection rule uses Pi Roam's public host-bridge registries plus narrow/coar
 
 - The initial preview and snapshots use video only. The first Record action requests audio only and merges it into the existing video stream, with echo cancellation and noise suppression where supported. Microphone denial leaves snapshots usable.
 - Camera/microphone privacy and recording status are announced through the visually hidden live region rather than a visible helper paragraph. Video review omits the privacy notice because its tracks have stopped.
+- Review uses a temporary in-memory blob, not an upload or server-side media file. Apizza's small server facet only permits that local blob in the page media policy; no clip is stored or attached until you explicitly choose **Attach**.
 - Apizza does not capture your screen or send a photo automatically.
 - Captured files use Pi Roam's standard file mention/chip and Files UI. Existing Pi Roam roles determine participant access.
 - Uploads land on the conversation's machine. Cross-machine mentions retain the host's machine/path and location requirements; Apizza does not add a separate upload or permission path.
@@ -63,7 +64,7 @@ Apizza offers a **Download** link for the captured photo or video. Use that file
 
 ### Video recording is unsupported or the clip is invalid
 
-Try a current Chrome/Chromium browser. Clips shorter than two seconds are discarded with instructions to record longer. Clips over the size ceiling offer **Download**. Recorder, empty-clip, and attachment errors remain visible with **Dismiss**.
+Try a current Chrome/Chromium browser. Clips shorter than two seconds are discarded with instructions to record longer. Clips over the size ceiling offer **Download**. Recorder, empty-clip, and attachment errors remain visible in the compact panel.
 
 ## Development and validation
 

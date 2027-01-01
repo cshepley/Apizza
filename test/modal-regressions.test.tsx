@@ -177,7 +177,7 @@ it("does not request audio again after an explicit microphone switch", async () 
 	await page.screen.findByRole("button", { name: "Attach video" });
 });
 
-it("focuses errors and includes Download and Dismiss in the modal Tab trap", async () => {
+it("focuses errors and keeps Download keyboard accessible without footer status controls", async () => {
 	const page = await openModal({ attach: false });
 	const advance = mockNow();
 	await openLiveModal(page);
@@ -186,18 +186,11 @@ it("focuses errors and includes Download and Dismiss in the modal Tab trap", asy
 	const retry = await page.screen.findByRole("button", { name: "Try again" });
 	await waitFor(() => assert.equal(document.activeElement, retry));
 	const download = await page.screen.findByRole("link", { name: "Download" });
-	const dismiss = await page.screen.findByRole("button", { name: "Dismiss" });
+	assert.equal(page.screen.queryByRole("button", { name: "Dismiss" }), null);
 	for (let i = 0; i < 10 && document.activeElement !== download; i += 1) {
 		await page.user.keyboard("{Tab}");
 	}
 	assert.equal(document.activeElement, download);
-	for (let i = 0; i < 10 && document.activeElement !== dismiss; i += 1) {
-		await page.user.keyboard("{Tab}");
-	}
-	assert.equal(document.activeElement, dismiss);
-	await page.user.keyboard("{Enter}");
-	await waitFor(() => assert.equal(page.screen.queryByRole("alert"), null));
-	assert.equal(page.screen.queryByRole("link", { name: "Download" }), null);
 });
 
 it("cancels a delayed video retake without reopening or leaking tracks", async () => {
@@ -300,16 +293,27 @@ it("handles camera disconnect during photo review", async () => {
 });
 
 it("keeps three footer controls within 320px and 384px modal widths", async () => {
-	const page = await openModal();
+	const page = await openModal({ devices: true });
 	await openLiveModal(page);
 	for (const width of [320, 384]) {
 		await page.setViewport({ width, height: 800, phone: false });
-		const dialog = (await page.screen.findByRole("dialog")) as HTMLElement;
+		await page.screen.findByRole("dialog");
+		const dialog = document.querySelector("[data-capture-modal] > div") as HTMLElement;
+		assert.ok(dialog);
 		const footer = dialog.querySelector("[data-capture-footer]") as HTMLElement;
 		assert.ok(footer);
 		assert.equal(footer.querySelectorAll("button").length, 3);
 		assert.equal(dialog.scrollWidth <= dialog.clientWidth, true, `dialog overflow at ${width}px`);
 		assert.equal(footer.scrollWidth <= footer.clientWidth, true, `footer overflow at ${width}px`);
+		for (const controls of dialog.querySelectorAll("[data-device-controls]")) {
+			assert.equal(controls.scrollWidth <= controls.clientWidth, true, `device controls overflow at ${width}px`);
+		}
+		const outsideButtons = Array.from(dialog.querySelectorAll("button")).filter(
+			(button) => !footer.contains(button) && button.getAttribute("aria-label") !== "Close camera",
+		);
+		assert.equal(outsideButtons.length, 0, `unexpected buttons outside footer at ${width}px`);
+		assert.equal(dialog.querySelector("[data-apizza-status] button"), null);
+		assert.equal(dialog.querySelector("[data-apizza-status] a"), null);
 		const dialogBox = dialog.getBoundingClientRect();
 		for (const button of footer.querySelectorAll("button")) {
 			const box = button.getBoundingClientRect();

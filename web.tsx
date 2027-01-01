@@ -121,7 +121,11 @@ function CameraGlyph() {
 	);
 }
 
-function ActionGlyph({ kind }: { readonly kind: "record" | "stop" | "attach" | "retry" | "trash" | "play" | "pause" }) {
+function ActionGlyph({
+	kind,
+}: {
+	readonly kind: "record" | "stop" | "attach" | "retry" | "trash" | "play" | "pause" | "warning" | "download";
+}) {
 	const filled = kind === "record" || kind === "stop" || kind === "attach" || kind === "play" || kind === "pause";
 	return (
 		<svg
@@ -145,6 +149,8 @@ function ActionGlyph({ kind }: { readonly kind: "record" | "stop" | "attach" | "
 					<rect x="14" y="5" width="4" height="14" rx="1" />
 				</>
 			) : null}
+			{kind === "warning" ? <path d="M12 3 2 21h20L12 3Zm0 6v6m0 3v.01" /> : null}
+			{kind === "download" ? <path d="M12 3v12m-5-5 5 5 5-5M4 19h16" /> : null}
 		</svg>
 	);
 }
@@ -210,7 +216,7 @@ function CaptureControls(props: ComposerButtonProps) {
 function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const { t } = useMessages(messages);
 	const key = keyOf(props.where);
-	const { modalOpen } = useStatus(key);
+	const { modalOpen, download, downloadUrl, downloadable } = useStatus(key);
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const modalRef = useRef<HTMLDivElement>(null);
 	const snapshotRef = useRef<HTMLButtonElement>(null);
@@ -242,6 +248,10 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const clipUrlRef = useRef<string | undefined>(undefined);
 	const photoUrlRef = useRef<string | undefined>(undefined);
 	const [mirrored, setMirrored] = useState(true);
+	const previewAspectRef = useRef(4 / 3);
+	const [previewAspect, setPreviewAspect] = useState(4 / 3);
+	const [photoAspect, setPhotoAspect] = useState(4 / 3);
+	const [clipAspect, setClipAspect] = useState(4 / 3);
 	const [phase, setPhase] = useState<Phase>("idle");
 	const [error, setError] = useState<ErrorKey | undefined>(undefined);
 	const [capturing, setCapturing] = useState(false);
@@ -721,7 +731,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		if (back !== undefined && "stream" in back) {
 			assignStream(back.stream);
 			setPhase("preview");
-			if (result !== undefined && "key" in result) showStatus("alert", t(result.key));
+			if (result !== undefined && "key" in result) previewError(result.key);
 			return;
 		}
 		activeCamRef.current = undefined;
@@ -766,6 +776,14 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		buttonRef.current?.focus();
 	};
 
+	const updatePreviewAspect = (video: HTMLVideoElement) => {
+		const aspect = video.videoWidth / video.videoHeight;
+		if (Number.isFinite(aspect) && aspect > 0) {
+			previewAspectRef.current = aspect;
+			setPreviewAspect(aspect);
+		}
+	};
+
 	const takePhoto = async (force = false) => {
 		if ((!force && phase !== "preview") || (force && phase !== "photoReview") || capturing) return;
 		photoFocusRef.current = force ? "retake" : "attach";
@@ -776,6 +794,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		const scale = Math.min(1, MAX_EDGE / Math.max(video.videoWidth, video.videoHeight));
 		const width = Math.max(1, Math.round(video.videoWidth * scale));
 		const height = Math.max(1, Math.round(video.videoHeight * scale));
+		setPhotoAspect(width / height);
 		const canvas = document.createElement("canvas");
 		canvas.width = width;
 		canvas.height = height;
@@ -800,6 +819,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
 				const url = URL.createObjectURL(file);
 				photoUrlRef.current = url;
+				setError(undefined);
 				setPhoto(file);
 				setPhotoUrl(url);
 				setCapturing(false);
@@ -820,6 +840,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			if (!result) return; // The failure already announced; the preview stays usable.
 		}
 		if (streamRef.current === undefined) return;
+		setClipAspect(previewAspectRef.current);
 		const token = ++tokenRef.current;
 		let recorder: MediaRecorder;
 		try {
@@ -875,6 +896,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			stopTracks();
 			return fail("recorderFailed");
 		}
+		setError(undefined);
 		intervalRef.current = window.setInterval(() => {
 			const elapsed = performance.now() - startedAtRef.current;
 			setElapsed(Math.min(elapsed, CAP_MS));
@@ -1033,22 +1055,37 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		void open();
 	};
 
-	const selectedCamLabel = cameras.find((device) => device.deviceId === selectedCam)?.label || t("browserDefault");
-	const selectedMicLabel = mics.find((device) => device.deviceId === selectedMic)?.label || t("browserDefault");
 	const deviceSelect = (
 		kind: "camera" | "microphone",
 		devices: MediaDeviceInfo[],
 		selected: string | undefined,
 		onPick: (id: string) => void,
-	) =>
-		devices.length > 1 && devices.some((device) => device.label) ? (
-			<div>
-				<label htmlFor={`${key}-${kind}`}>
-					{t(kind === "camera" ? "cameraLabel" : "micLabel")}
+	) => {
+		if (devices.length < 2 || !devices.some((device) => device.label)) return null;
+		return (
+			<div data-device-controls={kind} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", width: "100%" }}>
+				<label
+					htmlFor={`${key}-${kind}`}
+					style={{ display: "flex", flexDirection: "column", gap: "0.15rem", flex: "1 1 8rem", minWidth: 0 }}
+				>
+					<span style={{ fontSize: "11px", color: "GrayText" }}>
+						{t(kind === "camera" ? "cameraLabel" : "micLabel")}
+					</span>
 					<select
 						id={`${key}-${kind}`}
 						onChange={(event) => void onPick(event.target.value)}
 						value={selected ?? ""}
+						style={{
+							width: "100%",
+							maxWidth: "100%",
+							height: "28px",
+							fontSize: "12px",
+							padding: "0 0.25rem",
+							borderRadius: "6px",
+							border: "1px solid GrayText",
+							background: "Canvas",
+							color: "CanvasText",
+						}}
 					>
 						<option value="">{t("browserDefault")}</option>
 						{devices.map((device) => (
@@ -1059,9 +1096,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 					</select>
 				</label>
 			</div>
-		) : (
-			<Text>{`${t(kind === "camera" ? "cameraLabel" : "micLabel")}: ${kind === "camera" ? selectedCamLabel : selectedMicLabel}`}</Text>
 		);
+	};
 
 	const roundButton = (
 		variant: "camera" | "record" | "stop" | "attach" | "retry" | "trash",
@@ -1132,19 +1168,40 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		</div>
 	);
 
-	const errorTitle =
-		error === "attachUnavailable" || error === "photoTooLarge" || error === "videoTooLarge"
-			? t("attachError")
-			: error === "tooShort"
-				? t("clipTooShort")
-				: error === "permissionBlocked" ||
-						error === "cameraBlockedVideo" ||
-						error === "micBlocked" ||
-						error === "bothBlocked"
-					? t("cameraBlocked")
-					: error === "recorderFailed" || error === "emptyClip" || error === "videoUnsupported"
-						? t("recordingError")
-						: t("captureError");
+	const errorCopy = (key: ErrorKey | undefined): [string, string] => {
+		switch (key) {
+			case "attachUnavailable":
+				return [t("attachError"), t("attachHint")];
+			case "photoTooLarge":
+			case "videoTooLarge":
+				return [t("fileTooLarge"), t("downloadHint")];
+			case "tooShort":
+				return [t("clipTooShort"), t("recordLonger")];
+			case "permissionBlocked":
+			case "cameraBlockedVideo":
+				return [t("cameraBlocked"), t("allowCamera")];
+			case "micBlocked":
+				return [t("micBlockedTitle"), t("allowMic")];
+			case "bothBlocked":
+				return [t("cameraMicBlocked"), t("allowCameraMic")];
+			case "videoUnsupported":
+				return [t("videoUnsupportedTitle"), t("snapshotsAvailable")];
+			case "videoBusy":
+				return [t("deviceBusy"), t("closeOtherApps")];
+			case "noDevice":
+				return [t("deviceUnavailable"), t("connectDevice")];
+			case "micDisconnected":
+				return [t("micDisconnectedTitle"), t("checkMic")];
+			case "cameraDisconnected":
+				return [t("cameraDisconnectedTitle"), t("checkCamera")];
+			case "recorderFailed":
+			case "emptyClip":
+				return [t("recordingError"), t("tryAgain")];
+			default:
+				return [t("captureError"), t("tryAgain")];
+		}
+	};
+	const [errorTitle, errorHint] = errorCopy(error);
 	const closeCurrent = () => {
 		if (phase === "requesting") {
 			onButton();
@@ -1264,6 +1321,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 					</div>
 				) : phase === "error" ? (
 					<div
+						data-error-panel=""
 						style={{
 							display: "flex",
 							flexDirection: "column",
@@ -1286,10 +1344,30 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 								placeItems: "center",
 							}}
 						>
-							<ActionGlyph kind="retry" />
+							<ActionGlyph kind="warning" />
 						</div>
 						<Text style={{ fontWeight: 650 }}>{errorTitle}</Text>
-						<Text>{error ? t(error) : ""}</Text>
+						<Text>{errorHint}</Text>
+						{downloadable && download !== undefined && downloadUrl !== undefined ? (
+							<a
+								href={downloadUrl}
+								download={download.name}
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									gap: "0.25rem",
+									padding: "0.25rem 0.6rem",
+									borderRadius: "999px",
+									background: "#eff6ff",
+									color: "#2563eb",
+									textDecoration: "none",
+									fontSize: "12px",
+								}}
+							>
+								<ActionGlyph kind="download" />
+								{t("download")}
+							</a>
+						) : null}
 						{footer(
 							roundButton("camera", t("takePhoto"), () => undefined, undefined, true),
 							roundButton("retry", t("retry"), retry, retryRef),
@@ -1317,8 +1395,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							src={photoUrl}
 							style={{
 								width: "100%",
-								aspectRatio: "4 / 3",
-								objectFit: "contain",
+								aspectRatio: photoAspect,
+								objectFit: "cover",
 								background: "black",
 								borderRadius: "0.5rem",
 							}}
@@ -1352,11 +1430,25 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 								ref={reviewRef}
 								src={clipUrlRef.current}
 								playsInline
-								onEnded={() => setPlaying(false)}
+								preload="auto"
+								onLoadedMetadata={(event) => {
+									const video = event.currentTarget;
+									video.pause();
+									// MediaRecorder WebM can report an infinite duration until it is played. A small seek
+									// still paints a representative frame without starting audio.
+									video.currentTime =
+										Number.isFinite(video.duration) && video.duration > 0
+											? Math.min(0.05, video.duration / 2)
+											: 0.01;
+								}}
+								onEnded={(event) => {
+									event.currentTarget.currentTime = 0;
+									setPlaying(false);
+								}}
 								style={{
 									width: "100%",
-									aspectRatio: "4 / 3",
-									objectFit: "contain",
+									aspectRatio: clipAspect,
+									objectFit: "cover",
 									background: "black",
 									borderRadius: "0.5rem",
 									transform: mirrored ? "scaleX(-1)" : undefined,
@@ -1407,10 +1499,11 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 								muted
 								playsInline
 								ref={previewRef}
+								onLoadedMetadata={(event) => updatePreviewAspect(event.currentTarget)}
 								style={{
 									width: "100%",
-									aspectRatio: "4 / 3",
-									objectFit: "contain",
+									aspectRatio: previewAspect,
+									objectFit: "cover",
 									background: "black",
 									borderRadius: "0.5rem",
 									transform: mirrored ? "scaleX(-1)" : undefined,
@@ -1440,11 +1533,32 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 								</span>
 							) : null}
 						</div>
-						{phase === "preview" ? (
+						{phase === "preview" && error === undefined ? (
 							<>
 								{deviceSelect("camera", cameras, selectedCam, (id) => void switchDevice("camera", id))}
 								{deviceSelect("microphone", mics, selectedMic, (id) => void switchDevice("microphone", id))}
 							</>
+						) : null}
+						{phase === "preview" && error !== undefined ? (
+							<div
+								data-preview-error=""
+								style={{
+									display: "flex",
+									alignItems: "center",
+									gap: "0.5rem",
+									padding: "0.5rem",
+									borderRadius: "0.5rem",
+									background: "#fef3c7",
+									color: "#92400e",
+									marginTop: "0.5rem",
+								}}
+							>
+								<ActionGlyph kind="warning" />
+								<div>
+									<Text style={{ fontWeight: 650, fontSize: "13px" }}>{errorTitle}</Text>
+									<Text style={{ fontSize: "12px" }}>{errorHint}</Text>
+								</div>
+							</div>
 						) : null}
 						{footer(
 							roundButton("camera", t("takePhoto"), () => void takePhoto(), snapshotRef, phase !== "preview"),
@@ -1532,7 +1646,7 @@ function StatusLineEnabled(props: ComposerButtonProps & { readonly insideModal?:
 			>
 				{status?.text}
 			</output>
-			{status?.kind === "alert" && (
+			{!quiet && status?.kind === "alert" && (
 				<Button
 					hierarchy="tertiary"
 					onClick={() =>
@@ -1547,7 +1661,7 @@ function StatusLineEnabled(props: ComposerButtonProps & { readonly insideModal?:
 					{t("dismiss")}
 				</Button>
 			)}
-			{downloadable && download !== undefined && downloadUrl !== undefined && (
+			{!quiet && downloadable && download !== undefined && downloadUrl !== undefined && (
 				<a href={downloadUrl} download={download.name}>
 					{t("download")}
 				</a>
