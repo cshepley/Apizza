@@ -1,6 +1,6 @@
-# Apizza implementation plan — shared webcam photo + short video modal
+# Apizza implementation plan — compact webcam photo + short video modal
 
-**Status:** Shared-modal redesign implemented on `feat/apizza-video`; PR #3 is open and on hold pending fresh UX and Developer review. Cshepley gives final merge approval.
+**Status:** Compact icon-control implementation is complete on `feat/apizza-video`; PR #3 is open pending fresh UX and Developer review. Cshepley gives final merge approval.
 
 **Repository:** https://github.com/cshepley/Apizza (public; external PRs are not currently accepted)
 
@@ -10,71 +10,60 @@
 
 **Canvas:** `01a2ca0d-4f6b-74ff-bd35-184c6a6b9954`
 
+**Whiteboard widget:** `01a2d292-0921-7145-834e-6412dd960299`
+
 ## 1. Scope and non-goals
 
-- Add deliberate webcam still capture and short video with audio to the Pi Roam composer.
-- Use one composer button and one shared Camera modal for both media types.
-- Attach captured files through Pi Roam's standard file-mention/chip and Files flow; never auto-send.
-- Support general development visual workflows, including webcam photos of screens, UI, errors, diagrams, hardware, and whiteboards. This is webcam capture, not OS/window screen capture.
-- Keep capture local and privacy-conscious. No capture or permission request occurs on page load.
-- Provide accessible states, persistent errors, keyboard operation, and English/German strings in `messages.ts`.
-- No dictation, wake word, Hex integration, AI/vision conversion, Markdown generation, automatic cookbook organization, or other post-capture processing.
+- Deliberate webcam still capture and short video with audio through one **Open camera** composer button.
+- One shared Camera modal with a compact three-icon footer and a contextual center action.
+- Standard Pi Roam file-mention/chip and Files flow; never auto-send or auto-attach.
+- Webcam photos of screens, UI, diagrams, hardware, and whiteboards are allowed; no OS/window screen capture.
+- No dictation, Hex, wake word, AI/vision conversion, Markdown generation, or other post-capture processing.
 - No custom attacher, direct pushes to `main`/`master`, or server-side transcription pipeline.
 
-## 2. Shared interaction
+## 2. Compact interaction
 
-- The composer control is **Open camera**. It opens a true modal with `role="dialog"`, `aria-modal="true"`, a focus trap, and an inert application root.
-- Live preview has a camera-icon **Take photo** control and a distinct **Start recording** control. Device selectors appear only in live preview.
-- Permission requests have a dedicated **Waiting for camera permission…** view with one focused **Cancel camera request** button and no capture controls or privacy notice.
-- Snapshot capture and retake use the same live stream. Photo review offers **Attach photo**, camera-icon **Retake photo**, **Discard photo**, and **Close**. Discard returns to live preview; Close/Escape discards and closes.
-- The first **Start recording** requests audio only and merges that track into the existing video stream. Microphone denial leaves snapshots usable.
-- Recording toggles Start/Stop, with a single-fire 30-second cap and a two-second minimum. Review offers **Play preview/Pause preview**, **Attach video**, **Retake video**, **Discard video**, and **Close**.
-- Retake video returns to live preview with focus on **Start recording** and a ready-to-record announcement. Discard video returns with focus on **Take photo** and a discarded announcement. Both use a cancellable **Opening camera…** transition and preserve the selected camera.
-- The single live region moves inside the modal while open and returns to the below slot on close. Errors use an assertive alert with **Dismiss**; attachment fallback includes a keyboard-reachable **Download** link.
-- The visible privacy notice is **Camera is on while this window is open** before audio and **Camera and microphone are on while this window is open** once audio is live. Photo review retains the appropriate notice; video review omits it after tracks stop.
+- Modal width is fluid up to 384 px with safe narrow-screen padding; the footer never wraps and has exactly three round icon buttons.
+- Left: camera snapshot/retake. Center: red Start recording, black Stop recording, blue Attach check in review, or retry in recoverable errors. Right: trash discard/cancel.
+- Icon-only controls have accessible names and tooltips. A small X close control is in the header; backdrop clicks do not close.
+- Photo review keeps the live stream for retake. The center blue check explicitly attaches; trash returns to live preview.
+- Video review has a separate Play/Pause overlay. Audio starts only on Play and resets on ended. The center blue check explicitly attaches; left camera retakes and right trash discards.
+- Requesting shows a spinner and one short Starting/Opening camera line with all three capture controls disabled. X cancels and late streams are stopped.
+- Errors use a compact inline panel. Attach failure/oversize keeps the modal open with Download and Dismiss inside the modal; center retry is available where appropriate.
+- Device selectors appear only in live preview and only when more than one labeled device exists.
 
-## 3. Capture and attachment pipeline
+## 3. Capture, privacy, and cleanup
 
-1. Request video only for the initial preview and snapshots. Do not request the microphone for a still image or for a camera-only device switch.
-2. Draw the current video frame to a canvas, cap the long edge at 1920 px, and encode JPEG quality 0.9 with a generated timestamp filename.
-3. Keep the snapshot stream live only for review/retake. Attach, Close, tab hide, unmount, or session change stops it; Discard photo returns to the same live preview.
-4. Probe video codecs in this order: WebM VP9+Opus, WebM VP8+Opus, WebM, MP4 AVC+AAC, MP4. Use a 250 ms MediaRecorder timeslice and generated `.webm` or `.mp4` filenames.
-5. Enforce the 30-second cap with `performance.now()` and a single-fire guard. Stop the recorder and tracks, then assemble the final blob after the final chunk flushes. Discard clips under two seconds and empty clips.
-6. Attach through the standard synthetic-drop path in session and start-screen composers. No custom `FileAttacherView` or attach-slot attacher.
-7. Enforce a client-side 25 MB ceiling. Attachment failure or oversize media keeps the modal open with persistent alert, **Download**, and **Dismiss**.
-8. Stop recorder, tracks, timers, and object URLs on attach, close, tab hide, unmount, session change, and cancellation. Late permission/stream results must stop their tracks and never reopen the modal.
+- Initial preview and snapshots request video only. The first Record requests audio only and merges it into the existing video stream; microphone denial leaves snapshots usable.
+- JPEG long edge is at most 1920 px at quality 0.9. Video uses MediaRecorder with codec probing, a 250 ms timeslice, a single-fire 30-second cap, and a two-second minimum.
+- Snapshot review keeps the camera live for retake. Attach, Close, tab hide, unmount, or session change stops it; Discard photo returns to the same live preview.
+- Video tracks stop when recording finishes. Retake/Discard video opens a fresh video-only preview. Recording trash also returns to live preview.
+- Retry stops and clears old streams, recorders, timers, and URLs before requesting new media. Late permission/stream results never reopen the modal.
+- Attachment uses the standard synthetic-drop path in session and start-screen composers. No custom `FileAttacherView` or attach-slot attacher.
+- The single live region moves inside the modal while open and returns to the below slot on close. Its text is visually hidden inside the modal; timer and REC indicator are aria-hidden.
+- Stop recorder, tracks, timers, and object URLs on attach, close, tab hide, unmount, session change, and cancellation.
 
-## 4. Device and privacy behavior
-
-- Camera switching before audio is enabled requests video only, so it does not prompt for the microphone.
-- An explicit microphone switch may request audio; after audio is active, device switches preserve exactly one audio track and Record does not request audio again.
-- Device selectors are hidden during recording, finishing, and review. Disconnected-device errors retain the modal with retry/close actions.
-- No screen capture, dictation, wake word, AI/vision conversion, or post-capture processing is included.
-- Captured files use the host's standard roles and Files UI; Apizza does not create a separate permission model.
-
-## 5. Validation status
-
-Automated checks on the shared-modal implementation:
+## 4. Validation status
 
 - `npm run check` — passed.
 - `npm test` — 7/7 passed.
-- `npm run test:page` — 39/39 passed: 11 photo-modal, 15 video-modal, and 13 shared-modal regression tests.
-- Regression coverage includes pending permission cancellation (Escape, Close, tab hidden), late-stream cleanup, camera-icon controls, photo announcements/focus, microphone privacy, distinct video Retake/Discard, no early microphone request, audio-track reuse, error focus, Download/Dismiss keyboard access, delayed retake cancellation, Retry stream cleanup, hidden-tab error cleanup, error privacy notices, and photo-review disconnect handling.
-- Real Acer A640 shared-modal snapshot and video+audio runs passed; tracks stopped.
-- Real 30-second auto-stop fired at approximately 30.0 seconds; Discard returned to live preview.
-- Attached WebM opened in Pi Files at 1280×720 and played with decoded audio.
+- `npm run test:page` — 41/41 passed: 11 photo, 15 video, and 15 shared-modal regression tests.
+- Regression coverage includes pending permission cancellation, late-stream cleanup, camera-icon controls, photo announcements/focus, microphone privacy, distinct Retake/Discard, no early microphone request, audio-track reuse, error focus, Download/Dismiss keyboard access, delayed retake cancellation, Retry stream cleanup, hidden-tab error cleanup, error privacy behavior, photo-review disconnect handling, 320px/384px overflow checks, and recording-trash-to-preview.
+- Real Acer A640 compact snapshot and video+audio runs passed with tracks stopped.
+- Real compact 30-second auto-stop fired at 30.033 seconds; Discard returned to live preview.
+- Newly attached WebM opened in Pi Files at 1280×720, played, and decoded audio (`audioDuration` 2.94 seconds).
 - Secret scan found no high-confidence secrets.
 
-## 6. Remaining evidence before merge
+## 5. Remaining evidence before merge
 
 - Fresh UX and Developer sign-offs on the same latest implementation commit; any new push voids prior sign-offs.
-- Full shared-modal state screenshot set or short GIF, including requesting, denied, live preview, photo review, recording, finishing, video review, errors, Download, and disconnect/tab-hidden states.
-- Screen-reader check of the relocated live region and announcements, or Cshepley's written waiver.
-- Physical additional webcam and real multi-camera/microphone selector testing, including no early microphone prompt.
-- Host-role and cross-user participant testing, deferred by Cshepley to around 10 a.m.; no timed reminder tool is available.
-- Actual phone-app hiding verification and final evidence/waiver record in the PR description.
+- Actual screen-reader check of the relocated live region and announcements, or Cshepley's written waiver.
+- Physical additional webcam and real multi-camera/microphone selector testing; both available video nodes are the same Acer A640.
+- Host-role and cross-user/two-person participant testing, deferred by Cshepley to around 10 a.m.; no timed reminder tool is available.
+- Actual phone-app hiding verification and observed host signals.
+- Complete screenshot set for every error state; main compact states and automated error/cleanup coverage are recorded in the evidence file.
 
-## 7. Review and merge workflow
+## 6. Review and merge workflow
 
 1. Work on `feat/apizza-video`; changes to `main`/`master` require a GitHub PR.
 2. Both Seniors review the same latest commit. Because GitHub cannot approve a self-authored PR, sign-offs are posted as clearly labeled PR comments (`UX-SIGNOFF` / `DEV-SIGNOFF`), not GitHub approvals.

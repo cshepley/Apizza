@@ -4,7 +4,7 @@ Apizza adds webcam photo and short-video controls to the Pi Roam message compose
 
 ## What the current iteration does
 
-- Opens one shared **Camera** modal with a video-only live preview after you click **Open camera**.
+- Opens one compact shared **Camera** modal with a video-only live preview after you click **Open camera**. The bottom row has exactly three icon buttons: camera, contextual record/Attach action, and trash.
 - Lets you choose a camera when more than one is available.
 - Captures a JPEG when you click **Take photo**.
 - Attaches the photo through Pi Roam's standard file mention/chip.
@@ -12,7 +12,7 @@ Apizza adds webcam photo and short-video controls to the Pi Roam message compose
 - Keeps the camera live during snapshot review for retake; Attach photo, Close, tab hide, unmount, or session change stops it.
 - Captures and retakes snapshots from the same live stream; **Discard photo** returns to live preview with focus on **Take photo**.
 - On the first **Start recording**, requests audio only and merges it into the existing video stream. Recording stops on a second click or the 30-second cap, with a two-second minimum.
-- Offers paused review with **Play preview/Pause preview**, then **Attach video**, **Retake video**, or **Discard video**. Audio starts only after you choose Play preview. Retake focuses **Start recording**; Discard focuses **Take photo**.
+- Offers paused review with a **Play preview/Pause preview** overlay. In review, the center blue check is **Attach video**, the left camera is **Retake video**, and the right trash is **Discard video**. Audio starts only after Play preview. Retake focuses **Start recording**; Discard focuses **Take photo**.
 - Attaches WebM or MP4 through the same standard file mention/chip path as photos.
 
 ## Keyboard and accessibility
@@ -20,8 +20,8 @@ Apizza adds webcam photo and short-video controls to the Pi Roam message compose
 - Open the shared modal with the single **Open camera** composer button. Focus moves to the camera-icon **Take photo** control in live preview.
 - **Tab** and **Shift+Tab** cycle through the modal controls; the background is inert while the modal is open.
 - **Escape** discards unattached media, closes the modal, and returns focus to the composer button. Photo and video reviews use their own discard announcements.
-- For video, **Start recording** becomes **Stop recording**. Review focuses **Attach video**; Tab order is Play preview → Attach video → Retake video → Discard video. Retake and Discard return to live preview with different focus targets.
-- Status messages use one live region, which moves inside the modal while it is open and returns to the below slot on close. Errors use an assertive alert with a **Dismiss** button; **Download** is keyboard reachable.
+- For video, **Start recording** becomes **Stop recording**. Review focuses **Attach video**; the footer order is Retake video → Attach video → Discard video, with a separate Play/Pause overlay. Retake and Discard return to live preview with different focus targets.
+- Status messages use one live region, which moves inside the modal while it is open and returns to the below slot on close. Its text is visually hidden inside the modal. Errors use a compact panel and an assertive alert with **Dismiss**; **Download** is keyboard reachable.
 - If attachment is unavailable, the **Download** link provides a fallback.
 
 ## Mobile apps and browsers
@@ -33,7 +33,7 @@ The detection rule uses Pi Roam's public host-bridge registries plus narrow/coar
 ## Privacy and files
 
 - The initial preview and snapshots use video only. The first Record action requests audio only and merges it into the existing video stream, with echo cancellation and noise suppression where supported. Microphone denial leaves snapshots usable.
-- The visible notice says **Camera is on while this window is open** before audio, and **Camera and microphone are on while this window is open** once audio is live. Video review omits the notice because its tracks have stopped.
+- Camera/microphone privacy and recording status are announced through the visually hidden live region rather than a visible helper paragraph. Video review omits the privacy notice because its tracks have stopped.
 - Apizza does not capture your screen or send a photo automatically.
 - Captured files use Pi Roam's standard file mention/chip and Files UI. Existing Pi Roam roles determine participant access.
 - Uploads land on the conversation's machine. Cross-machine mentions retain the host's machine/path and location requirements; Apizza does not add a separate upload or permission path.

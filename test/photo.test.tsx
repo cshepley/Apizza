@@ -9,7 +9,7 @@ it("opens one shared modal with video-only capture and one live region", async (
 	assert.equal(mediaCalls[0]?.audio, false);
 	assert.equal(document.querySelectorAll("[data-apizza-status] output").length, 1);
 	assert.equal(document.getElementById("root")?.inert, true);
-	assert.equal(document.activeElement?.textContent, "Take photo");
+	assert.equal(document.activeElement?.getAttribute("aria-label"), "Take photo");
 });
 
 it("attaches a snapshot through the standard path and stops tracks", async () => {

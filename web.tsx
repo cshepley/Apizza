@@ -7,7 +7,16 @@ import { Button, IconButton, Text } from "@earendil-works/elanor-react";
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { ErrorIcon, ImageIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type CSSProperties, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+	type CSSProperties,
+	type ReactNode,
+	type Ref,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { messages } from "./messages.ts";
 import { useMobileAppHidden } from "./mobile.ts";
@@ -112,6 +121,34 @@ function CameraGlyph() {
 	);
 }
 
+function ActionGlyph({ kind }: { readonly kind: "record" | "stop" | "attach" | "retry" | "trash" | "play" | "pause" }) {
+	const filled = kind === "record" || kind === "stop" || kind === "attach" || kind === "play" || kind === "pause";
+	return (
+		<svg
+			aria-hidden="true"
+			fill={filled ? "currentColor" : "none"}
+			height="1.5rem"
+			stroke={filled ? "none" : "currentColor"}
+			strokeWidth="2"
+			viewBox="0 0 24 24"
+			width="1.5rem"
+		>
+			{kind === "record" ? <circle cx="12" cy="12" r="7" /> : null}
+			{kind === "stop" ? <rect x="6" y="6" width="12" height="12" rx="2" /> : null}
+			{kind === "attach" ? <path d="m5 12 4 4L19 6" /> : null}
+			{kind === "retry" ? <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" /> : null}
+			{kind === "trash" ? <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6" /> : null}
+			{kind === "play" ? <path d="m8 5 11 7-11 7V5Z" /> : null}
+			{kind === "pause" ? (
+				<>
+					<rect x="6" y="5" width="4" height="14" rx="1" />
+					<rect x="14" y="5" width="4" height="14" rx="1" />
+				</>
+			) : null}
+		</svg>
+	);
+}
+
 // --- Per-composer status store: one live region, scoped by the composer's `where` (workspace/session/conversation).
 // `modalOpen` moves the live region into the modal while it is open; the below-slot instance unmounts then.
 
@@ -180,7 +217,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const retakePhotoRef = useRef<HTMLButtonElement>(null);
 	const recordRef = useRef<HTMLButtonElement>(null);
 	const attachRef = useRef<HTMLButtonElement>(null);
-	const requestCancelRef = useRef<HTMLButtonElement>(null);
+	const closeRef = useRef<HTMLButtonElement>(null);
 	const retryRef = useRef<HTMLButtonElement>(null);
 	const previewRef = useRef<HTMLVideoElement>(null);
 	const reviewRef = useRef<HTMLVideoElement>(null);
@@ -415,7 +452,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		if (!modalOpen) return;
 		if (phase === "photoReview" && photoUrl === undefined) return;
 		if (phase === "requesting") {
-			requestCancelRef.current?.focus();
+			closeRef.current?.focus();
 			return;
 		}
 		if (phase === "error") {
@@ -947,6 +984,20 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		void listDevices();
 	};
 
+	const discardRecording = () => {
+		tokenRef.current += 1;
+		if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
+		const recorder = recorderRef.current;
+		if (recorder !== undefined) {
+			recorder.onstop = null;
+			recorder.ondataavailable = null;
+			recorder.onerror = null;
+			if (recorder.state !== "inactive") recorder.stop();
+		}
+		recorderRef.current = undefined;
+		void returnToPreview("discard");
+	};
+
 	const togglePlay = async () => {
 		const video = reviewRef.current;
 		if (video === null || video === undefined) return;
@@ -984,12 +1035,6 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const selectedCamLabel = cameras.find((device) => device.deviceId === selectedCam)?.label || t("browserDefault");
 	const selectedMicLabel = mics.find((device) => device.deviceId === selectedMic)?.label || t("browserDefault");
-	const streamLive = streamRef.current?.getTracks().some((track) => track.readyState === "live") ?? false;
-	const hasAudio =
-		streamLive &&
-		(audioReady || (streamRef.current?.getAudioTracks().some((track) => track.readyState === "live") ?? false));
-	const privacyNotice = streamLive ? (hasAudio ? t("videoPreviewNotice") : t("previewNotice")) : undefined;
-
 	const deviceSelect = (
 		kind: "camera" | "microphone",
 		devices: MediaDeviceInfo[],
@@ -1018,6 +1063,116 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			<Text>{`${t(kind === "camera" ? "cameraLabel" : "micLabel")}: ${kind === "camera" ? selectedCamLabel : selectedMicLabel}`}</Text>
 		);
 
+	const roundButton = (
+		variant: "camera" | "record" | "stop" | "attach" | "retry" | "trash",
+		label: string,
+		onClick: () => void,
+		ref?: Ref<HTMLButtonElement>,
+		disabled = false,
+	) => {
+		const background =
+			variant === "attach" || variant === "stop"
+				? variant === "attach"
+					? "#2563eb"
+					: "#111827"
+				: variant === "record"
+					? "#fee2e2"
+					: variant === "camera" || variant === "retry"
+						? "#eff6ff"
+						: "#f3f4f6";
+		const color =
+			variant === "attach" || variant === "stop"
+				? "white"
+				: variant === "record"
+					? "#dc2626"
+					: variant === "trash"
+						? "#4b5563"
+						: "#2563eb";
+		return (
+			<button
+				aria-label={label}
+				disabled={disabled}
+				onClick={onClick}
+				ref={ref}
+				title={label}
+				type="button"
+				style={{
+					width: "56px",
+					height: "56px",
+					flex: "0 0 56px",
+					borderRadius: "50%",
+					border: "1px solid GrayText",
+					background,
+					color,
+					display: "grid",
+					placeItems: "center",
+					cursor: disabled ? "default" : "pointer",
+					opacity: disabled ? 0.35 : 1,
+				}}
+			>
+				{variant === "camera" ? <CameraGlyph /> : <ActionGlyph kind={variant} />}
+			</button>
+		);
+	};
+	const footer = (left: ReactNode, center: ReactNode, right: ReactNode) => (
+		<div
+			data-capture-footer=""
+			style={{
+				display: "flex",
+				justifyContent: "center",
+				alignItems: "center",
+				gap: "1rem",
+				flexWrap: "nowrap",
+				padding: "0.75rem 0 0.25rem",
+			}}
+		>
+			{left}
+			{center}
+			{right}
+		</div>
+	);
+
+	const errorTitle =
+		error === "attachUnavailable" || error === "photoTooLarge" || error === "videoTooLarge"
+			? t("attachError")
+			: error === "tooShort"
+				? t("clipTooShort")
+				: error === "permissionBlocked" ||
+						error === "cameraBlockedVideo" ||
+						error === "micBlocked" ||
+						error === "bothBlocked"
+					? t("cameraBlocked")
+					: error === "recorderFailed" || error === "emptyClip" || error === "videoUnsupported"
+						? t("recordingError")
+						: t("captureError");
+	const closeCurrent = () => {
+		if (phase === "requesting") {
+			onButton();
+		} else if (phase === "photoReview") {
+			closeModal(t("photoClosed"));
+		} else if (phase === "recording" || phase === "finishing" || phase === "review") {
+			closeModal(t("videoDiscarded"));
+		} else {
+			closeModal(t("cameraClosed"));
+		}
+	};
+	const canDiscardError =
+		(errorReturnPhase.current === "photoReview" && photo !== undefined) ||
+		(errorReturnPhase.current === "review" && clip !== undefined);
+	const discardError = () => {
+		if (errorReturnPhase.current === "photoReview") {
+			if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+			photoUrlRef.current = undefined;
+			setPhoto(undefined);
+			setPhotoUrl(undefined);
+			previewFocusRef.current = "snapshot";
+			setPhase("preview");
+			showStatus("status", t("photoDiscarded"));
+		} else {
+			void returnToPreview("discard");
+		}
+	};
+
 	const modal = modalOpen && (
 		<div
 			aria-label={t("cameraDialog")}
@@ -1037,35 +1192,116 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		>
 			<div
 				style={{
-					width: "24rem",
-					maxWidth: "92vw",
+					width: "min(384px, calc(100vw - 16px))",
+					maxHeight: "calc(100dvh - 16px)",
+					overflow: "auto",
 					padding: "0.75rem",
-					borderRadius: "0.5rem",
+					borderRadius: "0.75rem",
 					background: "Canvas",
 					color: "CanvasText",
 					border: "1px solid GrayText",
 				}}
 			>
-				<Text>{t("cameraDialog")}</Text>
+				<div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+					<Text>{t("cameraDialog")}</Text>
+					<button
+						aria-label={t("closeCamera")}
+						onClick={closeCurrent}
+						ref={closeRef}
+						title={t("closeCamera")}
+						type="button"
+						style={{
+							border: 0,
+							background: "transparent",
+							color: "CanvasText",
+							cursor: "pointer",
+							minWidth: "44px",
+							minHeight: "44px",
+							display: "grid",
+							placeItems: "center",
+						}}
+					>
+						<svg
+							aria-hidden="true"
+							fill="none"
+							height="1.4rem"
+							stroke="currentColor"
+							strokeWidth="2"
+							viewBox="0 0 24 24"
+							width="1.4rem"
+						>
+							<path d="m6 6 12 12M18 6 6 18" />
+						</svg>
+					</button>
+				</div>
 				{phase === "requesting" ? (
-					<div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+					<div
+						style={{
+							display: "flex",
+							flexDirection: "column",
+							alignItems: "center",
+							gap: "0.75rem",
+							minHeight: "12rem",
+							justifyContent: "center",
+						}}
+					>
+						<div
+							aria-hidden="true"
+							style={{
+								width: "28px",
+								height: "28px",
+								border: "3px solid #dbeafe",
+								borderTopColor: "#2563eb",
+								borderRadius: "50%",
+							}}
+						/>
 						<Text>{reopeningRef.current ? t("openingCamera") : t("waitingPermission")}</Text>
-						<Button hierarchy="primary" onClick={onButton} ref={requestCancelRef}>
-							{t("cancelRequest")}
-						</Button>
+						{footer(
+							roundButton("camera", t("takePhoto"), () => undefined, undefined, true),
+							roundButton("record", t("startRecording"), () => undefined, undefined, true),
+							roundButton("trash", t("discard"), () => undefined, undefined, true),
+						)}
 					</div>
 				) : phase === "error" ? (
-					<>
-						{privacyNotice !== undefined && <Text>{privacyNotice}</Text>}
-						<div style={{ display: "flex", gap: "0.5rem" }}>
-							<Button hierarchy="primary" onClick={retry} ref={retryRef}>
-								{t("retry")}
-							</Button>
-							<Button hierarchy="tertiary" onClick={() => closeModal(t("cameraClosed"))}>
-								{t("close")}
-							</Button>
+					<div
+						style={{
+							display: "flex",
+							flexDirection: "column",
+							alignItems: "center",
+							gap: "0.5rem",
+							minHeight: "12rem",
+							justifyContent: "center",
+							textAlign: "center",
+						}}
+					>
+						<div
+							aria-hidden="true"
+							style={{
+								width: "48px",
+								height: "48px",
+								borderRadius: "50%",
+								background: "#fef3c7",
+								color: "#b45309",
+								display: "grid",
+								placeItems: "center",
+							}}
+						>
+							<ActionGlyph kind="retry" />
 						</div>
-					</>
+						<Text style={{ fontWeight: 650 }}>{errorTitle}</Text>
+						<Text>{error ? t(error) : ""}</Text>
+						{footer(
+							roundButton("camera", t("takePhoto"), () => undefined, undefined, true),
+							roundButton("retry", t("retry"), retry, retryRef),
+							canDiscardError
+								? roundButton(
+										"trash",
+										errorReturnPhase.current === "photoReview" ? t("discardPhoto") : t("discardVideo"),
+										discardError,
+									)
+								: roundButton("trash", t("discard"), () => undefined, undefined, true),
+						)}
+					</div>
 				) : phase === "photoReview" && photo !== undefined && photoUrl !== undefined ? (
 					<>
 						<video
@@ -1079,158 +1315,159 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 						<img
 							alt={t("capturedPhoto")}
 							src={photoUrl}
-							style={{ width: "100%", aspectRatio: "4 / 3", objectFit: "contain", background: "black" }}
+							style={{
+								width: "100%",
+								aspectRatio: "4 / 3",
+								objectFit: "contain",
+								background: "black",
+								borderRadius: "0.5rem",
+							}}
 						/>
-						<Text>{privacyNotice}</Text>
-						<div style={{ display: "flex", gap: "0.5rem" }}>
-							<Button
-								hierarchy="primary"
-								onClick={() => attachFile(photo, "photoAdded", "photoTooLarge")}
-								ref={attachRef}
-							>
-								{t("attachPhoto")}
-							</Button>
-							<Button
-								hierarchy="tertiary"
-								iconStart={<CameraGlyph />}
-								onClick={() => void takePhoto(true)}
-								ref={retakePhotoRef}
-							>
-								{t("retakePhoto")}
-							</Button>
-							<Button
-								hierarchy="tertiary"
-								onClick={() => {
-									if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
-									photoUrlRef.current = undefined;
-									setPhoto(undefined);
-									setPhotoUrl(undefined);
-									previewFocusRef.current = "snapshot";
-									setPhase("preview");
-									showStatus("status", t("photoDiscarded"));
-								}}
-							>
-								{t("discardPhoto")}
-							</Button>
-							<Button hierarchy="tertiary" onClick={() => closeModal(t("photoClosed"))}>
-								{t("close")}
-							</Button>
-						</div>
+						{footer(
+							roundButton("camera", t("retakePhoto"), () => void takePhoto(true), retakePhotoRef),
+							roundButton(
+								"attach",
+								t("attachPhoto"),
+								() => attachFile(photo, "photoAdded", "photoTooLarge"),
+								attachRef,
+							),
+							roundButton("trash", t("discardPhoto"), () => {
+								if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+								photoUrlRef.current = undefined;
+								setPhoto(undefined);
+								setPhotoUrl(undefined);
+								previewFocusRef.current = "snapshot";
+								setPhase("preview");
+								showStatus("status", t("photoDiscarded"));
+							}),
+						)}
 					</>
 				) : phase === "review" && clip !== undefined ? (
 					<>
-						{/* The review clip is the user's own unsent recording; no caption track applies (UX spec). */}
-						{/* biome-ignore lint/a11y/useMediaCaption: a private preview clip; no caption track applies */}
-						<video
-							aria-label={t("recordedClip")}
-							ref={reviewRef}
-							src={clipUrlRef.current}
-							playsInline
-							onEnded={() => setPlaying(false)}
-							style={{
-								width: "100%",
-								aspectRatio: "4 / 3",
-								objectFit: "contain",
-								background: "black",
-								transform: mirrored ? "scaleX(-1)" : undefined,
-							}}
-							tabIndex={-1}
-						/>
-						<div style={{ display: "flex", gap: "0.5rem" }}>
-							<Button hierarchy="tertiary" onClick={() => void togglePlay()}>
-								{playing ? t("pausePreview") : t("playPreview")}
-							</Button>
-							<Button
-								hierarchy="primary"
-								onClick={() => attachFile(clip, "videoAdded", "videoTooLarge")}
-								ref={attachRef}
+						<div style={{ position: "relative" }}>
+							{/* The review clip is the user's own unsent recording; no caption track applies. */}
+							{/* biome-ignore lint/a11y/useMediaCaption: a private preview clip; no caption track applies */}
+							<video
+								aria-label={t("recordedClip")}
+								ref={reviewRef}
+								src={clipUrlRef.current}
+								playsInline
+								onEnded={() => setPlaying(false)}
+								style={{
+									width: "100%",
+									aspectRatio: "4 / 3",
+									objectFit: "contain",
+									background: "black",
+									borderRadius: "0.5rem",
+									transform: mirrored ? "scaleX(-1)" : undefined,
+								}}
+								tabIndex={-1}
+							/>
+							<button
+								aria-label={playing ? t("pausePreview") : t("playPreview")}
+								onClick={() => void togglePlay()}
+								title={playing ? t("pausePreview") : t("playPreview")}
+								type="button"
+								style={{
+									position: "absolute",
+									left: "50%",
+									top: "50%",
+									transform: "translate(-50%, -50%)",
+									width: "54px",
+									height: "54px",
+									borderRadius: "50%",
+									border: 0,
+									background: "rgba(17,24,39,.66)",
+									color: "white",
+									display: "grid",
+									placeItems: "center",
+									cursor: "pointer",
+								}}
 							>
-								{t("attachVideo")}
-							</Button>
-							<Button hierarchy="tertiary" onClick={() => void returnToPreview("retake")}>
-								{t("retakeVideo")}
-							</Button>
-							<Button hierarchy="tertiary" onClick={() => void returnToPreview("discard")}>
-								{t("discardVideo")}
-							</Button>
-							<Button hierarchy="tertiary" onClick={() => closeModal(t("videoDiscarded"))}>
-								{t("close")}
-							</Button>
+								<ActionGlyph kind={playing ? "pause" : "play"} />
+							</button>
 						</div>
+						{footer(
+							roundButton("camera", t("retakeVideo"), () => void returnToPreview("retake")),
+							roundButton(
+								"attach",
+								t("attachVideo"),
+								() => attachFile(clip, "videoAdded", "videoTooLarge"),
+								attachRef,
+							),
+							roundButton("trash", t("discardVideo"), () => void returnToPreview("discard")),
+						)}
 					</>
 				) : (
 					<>
-						<video
-							aria-label={t("camera")}
-							autoPlay
-							muted
-							playsInline
-							ref={previewRef}
-							style={{
-								width: "100%",
-								aspectRatio: "4 / 3",
-								objectFit: "contain",
-								background: "black",
-								transform: mirrored ? "scaleX(-1)" : undefined,
-							}}
-							tabIndex={-1}
-						/>
-						{phase !== "finishing" && <Text>{privacyNotice}</Text>}
-						{phase === "preview" && (
-							<>
-								{deviceSelect("camera", cameras, selectedCam, (id) => void switchDevice("camera", id))}
-								{deviceSelect("microphone", mics, selectedMic, (id) => void switchDevice("microphone", id))}
-							</>
-						)}
-						<div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-							{phase === "recording" && (
+						<div style={{ position: "relative" }}>
+							<video
+								aria-label={t("cameraDialog")}
+								autoPlay
+								muted
+								playsInline
+								ref={previewRef}
+								style={{
+									width: "100%",
+									aspectRatio: "4 / 3",
+									objectFit: "contain",
+									background: "black",
+									borderRadius: "0.5rem",
+									transform: mirrored ? "scaleX(-1)" : undefined,
+								}}
+								tabIndex={-1}
+							/>
+							{phase === "recording" ? (
 								<span
 									aria-hidden="true"
-									style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem" }}
+									style={{
+										position: "absolute",
+										left: "0.75rem",
+										top: "0.75rem",
+										display: "inline-flex",
+										alignItems: "center",
+										gap: "0.25rem",
+										color: "white",
+										background: "rgba(17,24,39,.66)",
+										padding: "0.2rem 0.4rem",
+										borderRadius: "0.25rem",
+									}}
 								>
 									<span
 										style={{ width: "0.6rem", height: "0.6rem", borderRadius: "50%", background: "red" }}
 									/>
 									<Text aria-hidden="true">{`0:${String(Math.floor(elapsed / 1000)).padStart(2, "0")} of 0:30`}</Text>
 								</span>
-							)}
-							{phase === "recording" || phase === "finishing" ? (
-								<Button
-									aria-busy={phase === "finishing"}
-									disabled={phase === "finishing"}
-									hierarchy="primary"
-									onClick={() => stopRecording("user")}
-								>
-									{t("stopRecording")}
-								</Button>
-							) : (
-								<Button hierarchy="primary" onClick={() => void startRecording()} ref={recordRef}>
-									{t("startRecording")}
-								</Button>
-							)}
-							<Button
-								disabled={phase !== "preview"}
-								hierarchy="primary"
-								iconStart={<CameraGlyph />}
-								onClick={() => void takePhoto()}
-								ref={snapshotRef}
-							>
-								{t("takePhoto")}
-							</Button>
-							<Button
-								hierarchy="tertiary"
-								onClick={() =>
-									closeModal(
-										phase === "recording" || phase === "finishing" ? t("videoDiscarded") : t("cameraClosed"),
-									)
-								}
-							>
-								{t("close")}
-							</Button>
+							) : null}
 						</div>
+						{phase === "preview" ? (
+							<>
+								{deviceSelect("camera", cameras, selectedCam, (id) => void switchDevice("camera", id))}
+								{deviceSelect("microphone", mics, selectedMic, (id) => void switchDevice("microphone", id))}
+							</>
+						) : null}
+						{footer(
+							roundButton("camera", t("takePhoto"), () => void takePhoto(), snapshotRef, phase !== "preview"),
+							phase === "recording" || phase === "finishing"
+								? roundButton(
+										"stop",
+										t("stopRecording"),
+										() => stopRecording("user"),
+										undefined,
+										phase === "finishing",
+									)
+								: roundButton("record", t("startRecording"), () => void startRecording(), recordRef),
+							roundButton(
+								"trash",
+								phase === "preview" ? t("discard") : t("discardVideo"),
+								discardRecording,
+								undefined,
+								phase === "preview",
+							),
+						)}
 					</>
 				)}
-				<StatusLine {...props} insideModal quiet={phase === "requesting"} />
+				<StatusLine {...props} insideModal quiet />
 			</div>
 		</div>
 	);
