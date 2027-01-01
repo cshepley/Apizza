@@ -1,6 +1,6 @@
 {
 	"name": "cshepley-apizza",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Webcam photo and short video capture for Pi Roam",
 	"keywords": [
 		"pi-roam-plugin"
