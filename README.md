@@ -38,7 +38,7 @@ Then choose **Apply** in Pi Roam, or run:
 pi-roam apply
 ```
 
-The repository is public. External pull requests are not accepted at this time; please use the issue tracker for feedback.
+The repository is public. Issues and pull requests are welcome—see [Contributing](CONTRIBUTING.md) for guidelines.
 
 ## Quick start
 
