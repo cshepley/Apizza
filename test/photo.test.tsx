@@ -29,6 +29,45 @@ it("attaches a snapshot through the standard path and stops tracks", async () =>
 	assert.equal(page.screen.queryByRole("dialog"), null);
 });
 
+it("keeps the saved photo in raw camera orientation while the live preview stays mirrored", async () => {
+	const page = await openModal();
+	const canvas = document.createElement("canvas");
+	canvas.width = 320;
+	canvas.height = 240;
+	const context = canvas.getContext("2d");
+	assert.ok(context);
+	context.fillStyle = "red";
+	context.fillRect(0, 0, 160, 240);
+	context.fillStyle = "blue";
+	context.fillRect(160, 0, 160, 240);
+	const stream = canvas.captureStream(30);
+	streams.push(stream);
+	(stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void }).requestFrame?.();
+	Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+		configurable: true,
+		value: async () => stream,
+	});
+	await openLiveModal(page);
+	const preview = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
+	assert.equal(getComputedStyle(preview).transform, "matrix(-1, 0, 0, 1, 0, 0)");
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.screen.findByRole("button", { name: "Attach photo" });
+	await page.user.click(await page.screen.findByRole("button", { name: "Attach photo" }));
+	await waitFor(() => assert.equal(uploads.length, 1));
+	const bitmap = await createImageBitmap(uploads[0]!);
+	const output = document.createElement("canvas");
+	output.width = bitmap.width;
+	output.height = bitmap.height;
+	const outputContext = output.getContext("2d");
+	assert.ok(outputContext);
+	outputContext.drawImage(bitmap, 0, 0);
+	const left = outputContext.getImageData(80, 120, 1, 1).data;
+	const right = outputContext.getImageData(240, 120, 1, 1).data;
+	assert.ok(left[0] > 180 && left[2] < 80, `left side should remain red: ${left}`);
+	assert.ok(right[2] > 180 && right[0] < 80, `right side should remain blue: ${right}`);
+	bitmap.close();
+});
+
 it("retakes a snapshot from the same live stream and revokes the old URL", async () => {
 	const page = await openModal();
 	const revoked: string[] = [];

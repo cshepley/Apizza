@@ -124,7 +124,9 @@ export class FakeRecorder {
 	onstop: (() => void) | null = null;
 	onerror: (() => void) | null = null;
 	readonly mimeType: string;
-	constructor(_stream: MediaStream, options: MediaRecorderOptions) {
+	readonly stream: MediaStream;
+	constructor(stream: MediaStream, options: MediaRecorderOptions) {
+		this.stream = stream;
 		this.mimeType = options.mimeType ?? "video/webm";
 		FakeRecorder.instances.push(this);
 	}

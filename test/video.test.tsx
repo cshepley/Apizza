@@ -19,6 +19,7 @@ it("merges audio only on Record, reviews, and attaches without sending", async (
 	await openLiveModal(page);
 	assert.equal(mediaCalls[0]?.audio, false);
 	await page.user.click(await page.screen.findByRole("button", { name: "Start recording" }));
+	assert.equal(FakeRecorder.instances[0]?.stream.getVideoTracks()[0], streams[0]!.getVideoTracks()[0]);
 	await page.screen.findByRole("button", { name: "Stop recording" });
 	assert.ok(mediaCalls.some((call) => call.video === undefined && call.audio));
 	assert.equal(streams[0]!.getVideoTracks()[0]!.readyState, "live");
@@ -27,6 +28,7 @@ it("merges audio only on Record, reviews, and attaches without sending", async (
 	await page.screen.findByRole("button", { name: "Attach video" });
 	const review = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
 	assert.equal(review.getAttribute("aria-label"), "Recorded clip preview");
+	assert.equal(getComputedStyle(review).transform, "none");
 	assert.match(review.getAttribute("poster") ?? "", /^data:image\/jpeg/);
 	await page.user.click(await page.screen.findByRole("button", { name: "Attach video" }));
 	await waitFor(() => assert.equal(uploads.length, 1));
