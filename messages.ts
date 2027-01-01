@@ -15,8 +15,8 @@ export const messages = apizzaPlugin.messages({
 		waitingPermission: "Waiting for camera permission…",
 		openingCamera: "Opening camera…",
 		previewReady: "Camera is on. Frame your shot, then choose Take photo or Start recording.",
-		photoCaptured: "Photo captured. Review it, then attach, retake, or discard.",
-		photoRetaken: "Photo retaken. Review it, then attach, retake, or discard.",
+		photoCaptured: "Photo captured. Camera is still on for retake. Attach, retake, or discard.",
+		photoRetaken: "Photo retaken. Camera is still on for retake. Attach, retake, or discard.",
 		photoDiscarded: "Photo discarded. Camera is back in live preview.",
 		photoClosed: "Photo discarded. Camera closed.",
 		photoAdded: "Photo added to your message. Review it and send when you're ready.",
@@ -92,6 +92,9 @@ export const messages = apizzaPlugin.messages({
 		videoUnsupported: "Video recording isn't supported in this browser.",
 		recorderFailed: "Couldn't record the video. Try again.",
 		recordingError: "Recording failed",
+		clipUnreadable: "The recorded clip could not be played. Try recording again.",
+		clipUnreadableTitle: "Clip preview unavailable",
+		clipUnreadableHint: "Try recording again, or discard this clip.",
 		emptyClip: "No video was captured. Try again.",
 		videoTooLarge: "The video is too large to attach.",
 		cameraBlockedVideo:
@@ -116,8 +119,10 @@ export const messages = apizzaPlugin.messages({
 		waitingPermission: "Warte auf die Kameraerlaubnis…",
 		openingCamera: "Kamera wird geöffnet…",
 		previewReady: "Die Kamera ist an. Rahme deine Szene ein und wähle „Foto aufnehmen“ oder „Aufnahme starten“.",
-		photoCaptured: "Foto aufgenommen. Prüfe es und wähle Anhängen, Erneut aufnehmen oder Verwerfen.",
-		photoRetaken: "Foto erneut aufgenommen. Prüfe es und wähle Anhängen, Erneut aufnehmen oder Verwerfen.",
+		photoCaptured:
+			"Foto aufgenommen. Die Kamera ist für die erneute Aufnahme noch aktiv. Anhängen, erneut aufnehmen oder verwerfen.",
+		photoRetaken:
+			"Foto erneut aufgenommen. Die Kamera ist für die erneute Aufnahme noch aktiv. Anhängen, erneut aufnehmen oder verwerfen.",
 		photoDiscarded: "Foto verworfen. Die Kamera ist wieder in der Live-Vorschau.",
 		photoClosed: "Foto verworfen. Kamera geschlossen.",
 		photoAdded: "Foto zu deiner Nachricht hinzugefügt. Prüfe es und sende es, wenn du bereit bist.",
@@ -196,6 +201,9 @@ export const messages = apizzaPlugin.messages({
 		videoUnsupported: "Die Videoaufnahme wird in diesem Browser nicht unterstützt.",
 		recorderFailed: "Das Video konnte nicht aufgenommen werden. Versuche es erneut.",
 		recordingError: "Aufnahme fehlgeschlagen",
+		clipUnreadable: "Das aufgenommene Clip konnte nicht abgespielt werden. Nimm es erneut auf.",
+		clipUnreadableTitle: "Clip-Vorschau nicht verfügbar",
+		clipUnreadableHint: "Nimm das Clip erneut auf oder verwerfe es.",
 		emptyClip: "Es wurde kein Video aufgenommen. Versuche es erneut.",
 		videoTooLarge: "Das Video ist zu groß zum Anhängen.",
 		cameraBlockedVideo:

@@ -51,10 +51,12 @@ type ErrorKey =
 	| "recorderFailed"
 	| "emptyClip"
 	| "tooShort"
-	| "videoTooLarge";
+	| "videoTooLarge"
+	| "clipUnreadable";
 
 const MAX_BYTES = 25_000_000;
 const MAX_EDGE = 1920;
+const POSTER_EDGE = 640;
 const CAP_MS = 30_000;
 const MIN_MS = 2_000;
 const MILESTONE_MS = 20_000;
@@ -105,6 +107,23 @@ function videoErrorKeyOf(error: unknown): ErrorKey {
 function probeMimeType(): string | undefined {
 	if (typeof MediaRecorder === "undefined") return undefined;
 	return MIME_CANDIDATES.find((candidate) => MediaRecorder.isTypeSupported(candidate));
+}
+
+/** Capture a small raw live frame for the review poster; the review's existing CSS mirror applies to it too. */
+function capturePoster(video: HTMLVideoElement | null): string | undefined {
+	if (video === null || video.videoWidth === 0 || video.videoHeight === 0) return undefined;
+	try {
+		const scale = Math.min(1, POSTER_EDGE / Math.max(video.videoWidth, video.videoHeight));
+		const canvas = document.createElement("canvas");
+		canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+		canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+		const context = canvas.getContext("2d");
+		if (context === null) return undefined;
+		context.drawImage(video, 0, 0, canvas.width, canvas.height);
+		return canvas.toDataURL("image/jpeg", 0.85);
+	} catch {
+		return undefined;
+	}
 }
 
 function fileNameOf(now: Date, kind: "photo" | "video", ext: string): string {
@@ -246,6 +265,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const firedRef = useRef(false);
 	const milestoneRef = useRef(false);
 	const clipUrlRef = useRef<string | undefined>(undefined);
+	const reviewActiveRef = useRef(false);
+	const posterUrlRef = useRef<string | undefined>(undefined);
 	const photoUrlRef = useRef<string | undefined>(undefined);
 	const [mirrored, setMirrored] = useState(true);
 	const previewAspectRef = useRef(4 / 3);
@@ -258,6 +279,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const [elapsed, setElapsed] = useState(0);
 	const [playing, setPlaying] = useState(false);
 	const [clip, setClip] = useState<File | undefined>(undefined);
+	const [clipUrl, setClipUrl] = useState<string | undefined>(undefined);
+	const [posterUrl, setPosterUrl] = useState<string | undefined>(undefined);
 	const [photo, setPhoto] = useState<File | undefined>(undefined);
 	const [photoUrl, setPhotoUrl] = useState<string | undefined>(undefined);
 	const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
@@ -277,6 +300,18 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		activeMicRef.current = undefined;
 		setAudioReady(false);
 		if (previewRef.current !== null && previewRef.current !== undefined) previewRef.current.srcObject = null;
+	}, []);
+
+	const releaseClipUrl = useCallback(() => {
+		reviewActiveRef.current = false;
+		if (clipUrlRef.current !== undefined) URL.revokeObjectURL(clipUrlRef.current);
+		clipUrlRef.current = undefined;
+		setClipUrl(undefined);
+	}, []);
+
+	const updatePoster = useCallback((url: string | undefined) => {
+		posterUrlRef.current = url;
+		setPosterUrl(url);
 	}, []);
 
 	const showStatus = useCallback(
@@ -334,10 +369,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			recorderRef.current = undefined;
 			reviewRef.current?.pause();
 			stopTracks();
-			if (clipUrlRef.current !== undefined) {
-				URL.revokeObjectURL(clipUrlRef.current);
-				clipUrlRef.current = undefined;
-			}
+			releaseClipUrl();
+			updatePoster(undefined);
 			if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
 			photoUrlRef.current = undefined;
 			setClip(undefined);
@@ -356,7 +389,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			showStatus(kind, announce, ttl);
 			buttonRef.current?.focus();
 		},
-		[stopTracks, showStatus, key],
+		[stopTracks, showStatus, key, releaseClipUrl, updatePoster],
 	);
 
 	// Leaving the component releases the camera and clears this composer's status and download.
@@ -374,7 +407,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			}
 			recorderRef.current = undefined;
 			reviewRef.current?.pause();
-			if (clipUrlRef.current !== undefined) URL.revokeObjectURL(clipUrlRef.current);
+			releaseClipUrl();
+			updatePoster(undefined);
 			if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
 			photoUrlRef.current = undefined;
 			stopTracks();
@@ -386,7 +420,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				modalOpen: false,
 			});
 		},
-		[key, stopTracks],
+		[key, stopTracks, releaseClipUrl, updatePoster],
 	);
 
 	const listDevices = useCallback(async () => {
@@ -488,6 +522,28 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		if (phase === "review") attachRef.current?.focus();
 	}, [phase, modalOpen, photoUrl]);
 
+	// Prepare the review frame through native events as well as React's render. This covers metadata that
+	// arrives before the effect and unknown-duration MediaRecorder WebM without starting audio.
+	useEffect(() => {
+		const video = reviewRef.current;
+		if (video === null || clipUrl === undefined || phase !== "review") return;
+		const prepare = () => {
+			if (phaseRef.current !== "review" || !video.paused) return;
+			const target =
+				Number.isFinite(video.duration) && video.duration > 0 ? Math.min(0.05, video.duration / 2) : 0.01;
+			if (video.readyState >= 1 && (video.currentTime === 0 || video.readyState < 2)) {
+				video.currentTime = target;
+			}
+			video.pause();
+		};
+		const events = ["loadedmetadata", "loadeddata", "canplay", "durationchange", "seeked"] as const;
+		for (const event of events) video.addEventListener(event, prepare);
+		prepare();
+		return () => {
+			for (const event of events) video.removeEventListener(event, prepare);
+		};
+	}, [clipUrl, phase]);
+
 	// Document-level key handling while the modal is open (capture phase), so Esc/Tab cannot escape it.
 	useEffect(() => {
 		if (!modalOpen) return;
@@ -539,10 +595,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			recorderRef.current = undefined;
 			reviewRef.current?.pause();
 			stopTracks();
-			if (clipUrlRef.current !== undefined) {
-				URL.revokeObjectURL(clipUrlRef.current);
-				clipUrlRef.current = undefined;
-			}
+			releaseClipUrl();
+			updatePoster(undefined);
 			if (phase === "photoReview") {
 				if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
 				photoUrlRef.current = undefined;
@@ -563,7 +617,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			for (const track of tracks) track.removeEventListener("ended", onEnded);
 			navigator.mediaDevices?.removeEventListener("devicechange", onDeviceChange);
 		};
-	}, [phase, stopTracks, listDevices, fail]);
+	}, [phase, stopTracks, listDevices, fail, releaseClipUrl, updatePoster]);
 
 	// Backdrop clicks do not close the modal; only the Close button and Escape do.
 
@@ -632,10 +686,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		}
 		recorderRef.current = undefined;
 		reviewRef.current?.pause();
-		if (clipUrlRef.current !== undefined) {
-			URL.revokeObjectURL(clipUrlRef.current);
-			clipUrlRef.current = undefined;
-		}
+		releaseClipUrl();
+		updatePoster(undefined);
 		if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
 		photoUrlRef.current = undefined;
 		setClip(undefined);
@@ -759,10 +811,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 		if (handled) return fail("attachUnavailable", file);
 		stopTracks();
 		setError(undefined);
-		if (clipUrlRef.current !== undefined) {
-			URL.revokeObjectURL(clipUrlRef.current);
-			clipUrlRef.current = undefined;
-		}
+		releaseClipUrl();
+		updatePoster(undefined);
 		if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
 		photoUrlRef.current = undefined;
 		setClip(undefined);
@@ -833,6 +883,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 
 	const startRecording = async () => {
 		if (phase !== "preview") return;
+		updatePoster(undefined);
 		const mimeType = probeMimeType();
 		if (mimeType === undefined) return previewError("videoUnsupported");
 		if (!audioReady) {
@@ -863,13 +914,23 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 			if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
 			const elapsed = performance.now() - startedAtRef.current;
 			const blob = new Blob(chunksRef.current, { type: mimeType });
-			if (elapsed < MIN_MS) return fail("tooShort");
-			if (blob.size === 0) return fail("emptyClip");
+			if (elapsed < MIN_MS) {
+				updatePoster(undefined);
+				return fail("tooShort");
+			}
+			if (blob.size === 0) {
+				updatePoster(undefined);
+				return fail("emptyClip");
+			}
 			const file = new File([blob], fileNameOf(new Date(), "video", mimeType.includes("mp4") ? "mp4" : "webm"), {
 				type: mimeType,
 			});
-			if (clipUrlRef.current !== undefined) URL.revokeObjectURL(clipUrlRef.current);
-			clipUrlRef.current = URL.createObjectURL(file);
+			releaseClipUrl();
+			const url = URL.createObjectURL(file);
+			clipUrlRef.current = url;
+			reviewActiveRef.current = true;
+			setClipUrl(url);
+			updatePoster(posterUrlRef.current);
 			setClip(file);
 			setPhase("review");
 			setPlaying(false);
@@ -958,6 +1019,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const stopRecording = (reason: "user" | "cap") => {
 		if (recorderRef.current === undefined || recorderRef.current.state !== "recording") return;
 		if (intervalRef.current !== undefined) window.clearInterval(intervalRef.current);
+		// Capture before stopping the live tracks so the review has an immediate, local poster frame.
+		updatePoster(capturePoster(previewRef.current));
 		recorderRef.current.stop();
 		stopTracks();
 		setPhase("finishing");
@@ -967,10 +1030,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 	const returnToPreview = async (kind: "retake" | "discard") => {
 		reviewRef.current?.pause();
 		stopTracks();
-		if (clipUrlRef.current !== undefined) {
-			URL.revokeObjectURL(clipUrlRef.current);
-			clipUrlRef.current = undefined;
-		}
+		releaseClipUrl();
+		updatePoster(undefined);
 		setClip(undefined);
 		setPlaying(false);
 		cancelRef.current = false;
@@ -1029,6 +1090,7 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				setPlaying(true);
 			} catch {
 				setPlaying(false);
+				if (reviewActiveRef.current && phaseRef.current === "review") fail("clipUnreadable");
 			}
 		} else {
 			video.pause();
@@ -1194,6 +1256,8 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 				return [t("micDisconnectedTitle"), t("checkMic")];
 			case "cameraDisconnected":
 				return [t("cameraDisconnectedTitle"), t("checkCamera")];
+			case "clipUnreadable":
+				return [t("clipUnreadableTitle"), t("clipUnreadableHint")];
 			case "recorderFailed":
 			case "emptyClip":
 				return [t("recordingError"), t("tryAgain")];
@@ -1382,25 +1446,42 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 					</div>
 				) : phase === "photoReview" && photo !== undefined && photoUrl !== undefined ? (
 					<>
-						<video
-							ref={previewRef}
-							muted
-							playsInline
-							aria-hidden="true"
-							tabIndex={-1}
-							style={{ display: "none" }}
-						/>
-						<img
-							alt={t("capturedPhoto")}
-							src={photoUrl}
-							style={{
-								width: "100%",
-								aspectRatio: photoAspect,
-								objectFit: "cover",
-								background: "black",
-								borderRadius: "0.5rem",
-							}}
-						/>
+						<div style={{ position: "relative" }}>
+							<img
+								alt={t("capturedPhoto")}
+								src={photoUrl}
+								style={{
+									width: "100%",
+									aspectRatio: photoAspect,
+									objectFit: "cover",
+									background: "black",
+									borderRadius: "0.5rem",
+								}}
+							/>
+							<video
+								ref={previewRef}
+								data-live-pip=""
+								autoPlay
+								muted
+								playsInline
+								aria-hidden="true"
+								tabIndex={-1}
+								style={{
+									position: "absolute",
+									right: "8px",
+									bottom: "8px",
+									width: "clamp(72px, 24%, 96px)",
+									aspectRatio: previewAspect,
+									objectFit: "cover",
+									background: "black",
+									border: "1.5px solid rgba(255,255,255,.75)",
+									borderRadius: "10px",
+									boxShadow: "0 2px 8px rgba(0,0,0,.35)",
+									transform: mirrored ? "scaleX(-1)" : undefined,
+									pointerEvents: "none",
+								}}
+							/>
+						</div>
 						{footer(
 							roundButton("camera", t("retakePhoto"), () => void takePhoto(true), retakePhotoRef),
 							roundButton(
@@ -1428,18 +1509,12 @@ function CaptureControlsEnabled(props: ComposerButtonProps) {
 							<video
 								aria-label={t("recordedClip")}
 								ref={reviewRef}
-								src={clipUrlRef.current}
+								src={clipUrl}
+								poster={posterUrl}
 								playsInline
 								preload="auto"
-								onLoadedMetadata={(event) => {
-									const video = event.currentTarget;
-									video.pause();
-									// MediaRecorder WebM can report an infinite duration until it is played. A small seek
-									// still paints a representative frame without starting audio.
-									video.currentTime =
-										Number.isFinite(video.duration) && video.duration > 0
-											? Math.min(0.05, video.duration / 2)
-											: 0.01;
+								onError={() => {
+									if (reviewActiveRef.current && phaseRef.current === "review") fail("clipUnreadable");
 								}}
 								onEnded={(event) => {
 									event.currentTarget.currentTime = 0;

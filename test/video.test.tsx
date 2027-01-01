@@ -25,10 +25,9 @@ it("merges audio only on Record, reviews, and attaches without sending", async (
 	advance(3000);
 	await page.user.click(await page.screen.findByRole("button", { name: "Stop recording" }));
 	await page.screen.findByRole("button", { name: "Attach video" });
-	assert.equal(
-		(document.querySelector('[role="dialog"] video') as HTMLVideoElement).getAttribute("aria-label"),
-		"Recorded clip preview",
-	);
+	const review = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
+	assert.equal(review.getAttribute("aria-label"), "Recorded clip preview");
+	assert.match(review.getAttribute("poster") ?? "", /^data:image\/jpeg/);
 	await page.user.click(await page.screen.findByRole("button", { name: "Attach video" }));
 	await waitFor(() => assert.equal(uploads.length, 1));
 	assert.match(uploads[0]!.name, /^video-.*\.webm$/);
@@ -91,6 +90,7 @@ it("plays, pauses, and resets the review toggle on ended", async () => {
 	await recordClip(page, advance);
 	const video = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
 	Object.defineProperty(video, "duration", { configurable: true, get: () => Number.POSITIVE_INFINITY });
+	Object.defineProperty(video, "readyState", { configurable: true, get: () => 1 });
 	video.dispatchEvent(new Event("loadedmetadata"));
 	assert.equal(video.currentTime, 0.01);
 	let playing = false;
@@ -120,6 +120,20 @@ it("plays, pauses, and resets the review toggle on ended", async () => {
 	await page.user.click(await page.screen.findByRole("button", { name: "Play preview" }));
 	await page.user.click(await page.screen.findByRole("button", { name: "Pause preview" }));
 	await page.screen.findByRole("button", { name: "Play preview" });
+});
+
+it("surfaces clip playback errors and returns to review on Retry", async () => {
+	const page = await openModal();
+	const advance = mockNow();
+	await openLiveModal(page);
+	await recordClip(page, advance);
+	const video = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
+	video.dispatchEvent(new Event("error"));
+	await page.screen.findByRole("button", { name: "Try again" });
+	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /could not be played/);
+	await page.user.click(await page.screen.findByRole("button", { name: "Try again" }));
+	await page.screen.findByRole("button", { name: "Attach video" });
+	assert.equal((document.querySelector('[role="dialog"] video') as HTMLVideoElement).src, video.src);
 });
 
 it("keeps snapshots usable when microphone permission is denied", async () => {
@@ -174,8 +188,12 @@ it("returns to live preview after Retake or Discard video and revokes the clip U
 	await openLiveModal(page);
 	await recordClip(page, advance);
 	const firstUrl = created.at(-1)!;
+	const oldReview = document.querySelector('[role="dialog"] video') as HTMLVideoElement;
+	assert.equal(oldReview.src, firstUrl);
 	await page.user.click(await page.screen.findByRole("button", { name: "Retake video" }));
+	oldReview.dispatchEvent(new Event("error"));
 	await page.screen.findByRole("button", { name: "Start recording" });
+	assert.equal(page.screen.queryByRole("button", { name: "Try again" }), null);
 	assert.equal(revoked.includes(firstUrl), true);
 	await recordClip(page, advance);
 	await page.user.click(await page.screen.findByRole("button", { name: "Discard video" }));

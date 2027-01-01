@@ -11,7 +11,7 @@ Repository: https://github.com/cshepley/Apizza
 - **A deliberate click, not a surprise recording.** Nothing starts until you open the camera and choose **Take photo** or **Start recording**.
 - **A normal Pi Roam attachment.** Photos and videos become standard file chips you can review, mention, download, and send with your message.
 - **Privacy by default.** The preview and snapshots request video only; the first Record action requests audio only. Apizza does not capture your screen, send automatically, or run AI/vision conversion.
-- **Clear recovery.** Permission, camera, capture, and attachment errors use a compact inline panel; an attachment fallback offers **Download** inside the panel.
+- **Clear recovery.** Permission, camera, capture, playback, and attachment errors use a compact inline panel; an attachment fallback offers **Download** inside the panel.
 
 ## Requirements
 
@@ -45,8 +45,8 @@ The repository is public. External pull requests are not accepted at this time; 
 1. Open a Pi Roam session and focus the message composer.
 2. Click **Open camera** to open the shared **Camera** modal and allow camera access.
 3. Use the camera icon for **Take photo** or the red center button for **Start recording**. If several labeled devices are available, choose them in live preview.
-4. In photo review, the center blue check is **Attach photo**, the left camera is **Retake photo**, and the right trash is **Discard photo**. Discard returns to live preview.
-5. For video, the center button becomes a black **Stop recording** control; the 30-second cap still applies and clips shorter than two seconds are discarded. In review, a paused first frame appears; use the Play/Pause overlay, then the center blue check for **Attach video**. The left camera retakes and the right trash discards; both return to live preview. Audio plays only after Play preview and resets when the clip ends.
+4. In photo review, a small bottom-right PiP keeps the live camera visible for retake. The center blue check is **Attach photo**, the left camera is **Retake photo**, and the right trash is **Discard photo**. Discard returns to full live preview.
+5. For video, the center button becomes a black **Stop recording** control; the 30-second cap still applies and clips shorter than two seconds are discarded. In review, a Stop-time poster and paused first frame appear; use the Play/Pause overlay, then the center blue check for **Attach video**. The left camera retakes and the right trash discards; both return to live preview. Audio plays only after Play preview and resets when the clip ends. Playback failures show a compact recovery panel.
 6. Review the resulting file chip in your draft, then send the message when you are ready.
 
 Snapshot review keeps the camera live for retake; Attach photo, Close, tab hide, unmount, or session change stops it. Video tracks stop when recording finishes, and Retake/Discard video opens a fresh video-only preview. Status text is visually hidden inside the modal while remaining available to assistive technology. Apizza never sends the message for you.
@@ -64,7 +64,7 @@ Browser tabs—including narrow desktop windows and mobile browser tabs—keep t
 ## Privacy and participant access
 
 - The initial preview and snapshots use video only. The first Record action requests audio only and merges that track into the existing video stream, with echo cancellation and noise suppression where supported.
-- Review uses a temporary in-memory blob. Apizza adds no server route, upload, or server-side media storage before the explicit **Attach** action; its small server facet only permits that local blob in Pi Roam's page media policy.
+- Review uses a temporary in-memory blob and a small local poster captured at Stop. Apizza adds no server route, upload, or server-side media storage before the explicit **Attach** action; its small server facet only permits that local blob in Pi Roam's page media policy.
 - Captured files use Pi Roam's standard file mention/chip and Files UI. Access follows the existing Pi Roam roles; Apizza does not create a separate permission model.
 - Uploads land on the conversation's machine. Cross-machine mentions retain the host's machine/path and location requirements; Apizza does not add a separate cross-machine upload path.
 - No dictation, wake word, Hex integration, AI/vision conversion, Markdown generation, or other post-capture processing is included.
@@ -97,7 +97,7 @@ npm run test:page
 
 ## Roadmap
 
-- **Current:** webcam still photos and short video with audio, standard attachment, and review before sending.
+- **Current:** webcam still photos with a live-review PiP and short video with audio, a Stop-time poster, standard attachment, and review before sending.
 - **Final validation:** additional devices, participant-access checks, accessibility evidence, and user testing.
 
 ## License

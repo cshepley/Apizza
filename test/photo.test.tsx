@@ -73,6 +73,35 @@ it("returns to live preview after Discard photo", async () => {
 	);
 });
 
+it("shows a non-interactive live PiP during photo review", async () => {
+	const page = await openModal();
+	await openLiveModal(page);
+	const stream = streams[0]!;
+	await page.user.click(await page.screen.findByRole("button", { name: "Take photo" }));
+	await page.screen.findByRole("button", { name: "Attach photo" });
+	const pip = document.querySelector("[data-live-pip]") as HTMLVideoElement;
+	assert.ok(pip);
+	assert.equal(pip.getAttribute("aria-hidden"), "true");
+	assert.equal(pip.tabIndex, -1);
+	assert.equal(pip.srcObject, stream);
+	assert.notEqual(getComputedStyle(pip).display, "none");
+	assert.equal(streams.length, 1);
+	for (const width of [320, 384]) {
+		await page.setViewport({ width, height: 800, phone: false });
+		const panel = document.querySelector("[data-capture-modal] > div") as HTMLElement;
+		const pipBox = pip.getBoundingClientRect();
+		const panelBox = panel.getBoundingClientRect();
+		assert.ok(pipBox.left >= panelBox.left && pipBox.right <= panelBox.right);
+		assert.ok(pipBox.top >= panelBox.top && pipBox.bottom <= panelBox.bottom);
+		assert.equal(panel.scrollWidth <= panel.clientWidth, true);
+	}
+	await page.user.click(await page.screen.findByRole("button", { name: "Discard photo" }));
+	assert.equal(
+		stream.getTracks().every((track) => track.readyState === "live"),
+		true,
+	);
+});
+
 it("closes on Escape and stops tracks without attaching", async () => {
 	const page = await openModal();
 	await openLiveModal(page);
